@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Training data and checkpoints
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.npy
+*.onnx
+
+# Generated model weights and large media
+*_weights.js
+*.mp4
+*.zip
+*.tar.gz
+
+# Colab/local artifacts
+.ipynb_checkpoints/
+.DS_Store
