@@ -1,0 +1,45 @@
+release:
+  name: Masar60 V5.2 Final Defense Release
+  status: frozen
+  primary_for_thesis: true
+  source: 01_Masar60_V5_Active
+  seed: 2026
+
+model:
+  image_width: 96
+  image_height: 54
+  bev_height: 24
+  bev_width: 24
+  depth_bins: 12
+  waypoint_modes: 3
+  waypoints: 6
+  temporal_module: ConvGRU
+  control_representation: signed_acceleration
+
+training:
+  initialization: stage2_v51_r2_ckpt.pt
+  method: Round 3 Targeted DAgger + Recovery Augmentation + BPTT fine-tuning
+  test_tracks_are_never_used_for_training: true
+
+held_out_evaluation:
+  regimes:
+    - daylight
+    - night
+    - night_fog
+  seeds:
+    - 42
+    - 77
+  max_steps: 1350
+  baseline_report: eval_and_demos/Masar60_V51_Eval_Report.json
+  candidate_report: eval_and_demos/Masar60_V52_Eval_Report.json
+
+artifacts:
+  websim: websim/Masar60_V52_Autonomous_WebSim.html
+  report: eval_and_demos/Masar60_V52_Eval_Report.json
+  excluded_from_git:
+    - checkpoints
+    - datasets
+    - '*.pt'
+    - '*.pth'
+    - '*.onnx'
+    - '*_weights.js'

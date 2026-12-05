@@ -37,6 +37,8 @@ analysis/            ملخص التحليل والمقارنة
 
 لم يكن هناك مستودع GitHub مطابق باسم Masar60، لذلك أُنشئ هذا المستودع كنسخة مستقلة. الملفات الكبيرة أو المرتبطة ببيئة Colab مثل checkpoints وdatasets وONNX/weights لم تُضمّن في Git؛ أسماءها ومساراتها موضحة في `.gitignore` ودفاتر التشغيل الأصلية.
 
+لأغراض المناقشة، تم تجميد `V5.2` كـ **Final Defense Release**. توجد إعدادات الإصدار في `configs/v5.2-final.yaml`، ودليل التشغيل في `DEFENSE_RUNBOOK.md`، وحالة الإصدار في `RELEASE_STATUS.md`. أما `V6.1` فهو امتداد Real-World موثق في فصل العمل المستقبلي ولا يدخل في النتائج الأساسية.
+
 ## التشغيل المحلي
 
 ### المتطلبات الأساسية
@@ -59,6 +61,15 @@ pip install -r requirements.txt
 ```bash
 python -m compileall src
 ```
+
+فحص الإصدار والتقارير المحفوظة:
+
+```bash
+python3 tools/validate_release.py
+python3 tools/summarize_v52_results.py
+```
+
+الأداة الثانية تولد جدول regression من تقريري V5.1 وV5.2 دون إعادة تدريب أو الادعاء بتنفيذ تجربة جديدة.
 
 ### تشغيل WebSim
 
