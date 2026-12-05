@@ -27,6 +27,8 @@ Masar60 هو مشروع بحثي في **Autonomous Driving**، وليس نظام
 
 > لتشغيل الواجهة: افتح [`websim/Masar60_V52_Autonomous_WebSim.html`](websim/Masar60_V52_Autonomous_WebSim.html) مباشرة في المتصفح.
 
+> **مهم:** رابط GitHub من نوع `/blob/main/...html` يعرض الملف ولا يشغّله. استخدم [تعليمات WebSim](websim/README.md) للتشغيل المحلي أو GitHub Pages.
+
 ## المعمارية
 
 ![Masar60 architecture](docs/assets/masar60-architecture.png)
