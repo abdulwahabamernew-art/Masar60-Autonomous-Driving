@@ -13,6 +13,19 @@
 
 </div>
 
+## روابط سريعة
+
+| الواجهة / المورد | الرابط | الحالة |
+|---|---|---|
+| **WebSim — تشغيل مباشر عبر GitHub Pages** | [فتح الواجهة](https://abdulwahabamernew-art.github.io/Masar60-Autonomous-Driving/) | يتطلب تفعيل GitHub Pages |
+| **WebSim — ملف HTML** | [`Masar60_V52_Autonomous_WebSim.html`](websim/Masar60_V52_Autonomous_WebSim.html) | مصدر الواجهة |
+| **WebSim — التشغيل المحلي** | [`websim/README.md`](websim/README.md) | يعمل دون اتصال |
+| **معمارية النظام** | [`architecture.mmd`](docs/architecture.mmd) / [PNG](docs/assets/masar60-architecture.png) | مخطط قابل للتحرير وصورة جاهزة |
+| **نتائج V5.2** | [`Masar60_V52_Eval_Report.json`](eval_and_demos/Masar60_V52_Eval_Report.json) | التقرير الكمي المحفوظ |
+| **دليل المناقشة** | [`DEFENSE_RUNBOOK.md`](DEFENSE_RUNBOOK.md) | خطوات العرض والتشغيل |
+
+> **ملاحظة عن رابط WebSim المباشر:** يعمل الرابط بعد تفعيل GitHub Pages وتشغيل Workflow باسم [`Deploy Masar60 WebSim`](.github/workflows/deploy-websim-pages.yml). أما رابط `/blob/` في GitHub فيعرض مصدر HTML ولا يشغّله.
+
 ## نظرة سريعة
 
 Masar60 هو مشروع بحثي في **Autonomous Driving**، وليس نظامًا جاهزًا للاستخدام على الطرق العامة. النسخة الأساسية للمناقشة هي `V5.2`، وهي نظام **closed-loop simulation** يقرأ الإطار، يبني تمثيل `3D BEV`، يتنبأ بالعمق والعوائق والمسار، ثم ينتج أوامر توجيه وتسارع وكبح داخل المحاكاة.
@@ -21,7 +34,7 @@ Masar60 هو مشروع بحثي في **Autonomous Driving**، وليس نظام
 
 ## العرض المرئي
 
-واجهة WebSim مستقلة تعمل محليًا داخل المتصفح دون خادم أو اتصال بالإنترنت:
+واجهة WebSim مستقلة لمحاكاة القيادة الذاتية، وتعرض الكاميرا الافتراضية، خريطة `BEV`، العمق، المسار المتوقع، أوامر التحكم، ومؤشرات الأداء. تعمل محليًا داخل المتصفح دون خادم أو اتصال بالإنترنت:
 
 ![Masar60 V5.2 WebSim preview](docs/assets/masar60-websim-preview.png)
 
