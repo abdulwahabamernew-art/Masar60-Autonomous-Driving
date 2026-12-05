@@ -1,125 +1,130 @@
+<div align="center">
+
+![Masar60 Autonomous Driving Research](docs/assets/masar60-banner.svg)
+
 # Masar60 — Autonomous Driving Research Prototype
 
-المشروع الحالي يعتمد فرعين رسميين متكاملين لكن غير متطابقين في نوع التقييم:
+**منصة بحثية جامعية للقيادة الذاتية تجمع بين الإدراك المكاني، الذاكرة الزمنية، التنبؤ بالمسار، والتحكم المغلق الحلقة داخل محاكاة قابلة لإعادة التشغيل.**
 
-- **V5.2**: الفرع الناضج للمحاكاة والقيادة المغلقة الحلقة.
-- **V6.1**: الفرع المعتمد للصور الحقيقية من `nuScenes mini`، ويقيس الإدراك والتنبؤ بالمسار على تسجيلات سابقة، وليس قيادة سيارة حقيقية.
+[![Validate Defense Release](https://github.com/abdulwahabamernew-art/Masar60-Autonomous-Driving/actions/workflows/validate-release.yml/badge.svg)](https://github.com/abdulwahabamernew-art/Masar60-Autonomous-Driving/actions/workflows/validate-release.yml)
+[![Defense Release](https://img.shields.io/badge/Defense%20Release-V5.2-10b981)](RELEASE_STATUS.md)
+[![Future Work](https://img.shields.io/badge/Future%20Work-V6.1-22d3ee)](analysis/V5.2_vs_V6.1_COMPARISON.md)
+[![Project Type](https://img.shields.io/badge/Project-Academic%20Research-64748b)](#حدود-الاستخدام)
 
-ويضم فرع المحاكاة البحثي:
+</div>
 
-- **3D BEV perception** للتنبؤ بخريطة الطريق والعوائق الحالية والمستقبلية.
-- **Depth estimation** من صورة الكاميرا.
-- **Waypoint prediction** متعدد الأنماط.
-- **Signed vehicle control** للتوجيه والتسارع والكبح.
-- **ConvGRU + GroupNorm** لإضافة الذاكرة الزمنية.
-- تدريب مرحلي باستخدام **Behavior Cloning / BPTT** ثم **DAgger** ثم **Residual PPO**.
-- تصدير النموذج إلى **ONNX** والتحقق من التقارب العددي.
-- واجهة WebSim مستقلة تعمل محليًا في المتصفح.
+## نظرة سريعة
 
-## بنية المستودع
+Masar60 هو مشروع بحثي في **Autonomous Driving**، وليس نظامًا جاهزًا للاستخدام على الطرق العامة. النسخة الأساسية للمناقشة هي `V5.2`، وهي نظام **closed-loop simulation** يقرأ الإطار، يبني تمثيل `3D BEV`، يتنبأ بالعمق والعوائق والمسار، ثم ينتج أوامر توجيه وتسارع وكبح داخل المحاكاة.
 
-```text
-src/                 كود النموذج والمحاكاة وأدوات بناء البيانات
-notebooks/           دفاتر Colab/Jupyter الأصلية V5.1 وV5.2
-eval_and_demos/      تقارير التقييم JSON
-websim/              محاكي HTML مستقل للعرض المحلي
-v6.1/                كود ودفاتر وتقرير فرع البيانات الحقيقية
-analysis/            ملخص التحليل والمقارنة
-```
+أما `V6.1` فهو مسار مستقبلي مستقل للتعامل مع صور الطرق الحقيقية من `nuScenes mini`. يقيس الإدراك والتنبؤ على تسجيلات سابقة، ولا يمثل قيادة سيارة حقيقية ولا يحل محل طبقة التحكم المغلقة في `V5.2`.
 
-## الحالة الحالية
+## العرض المرئي
 
-هذه النسخة مستخرجة من مجلد Google Drive، والنسخ المعتمدة حاليًا هي:
+واجهة WebSim مستقلة تعمل محليًا داخل المتصفح دون خادم أو اتصال بالإنترنت:
 
-- `01_Masar60_V5_Active`
-- `03_Masar60_V6_RealWorld_nuScenes`، وبالأخص V6.1 Final RealWorld.
-- آخر مواد V5.2 وV6.1 المتاحة حتى 2026-12-05.
+![Masar60 V5.2 WebSim preview](docs/assets/masar60-websim-preview.png)
 
-لم يكن هناك مستودع GitHub مطابق باسم Masar60، لذلك أُنشئ هذا المستودع كنسخة مستقلة. الملفات الكبيرة أو المرتبطة ببيئة Colab مثل checkpoints وdatasets وONNX/weights لم تُضمّن في Git؛ أسماءها ومساراتها موضحة في `.gitignore` ودفاتر التشغيل الأصلية.
+> لتشغيل الواجهة: افتح [`websim/Masar60_V52_Autonomous_WebSim.html`](websim/Masar60_V52_Autonomous_WebSim.html) مباشرة في المتصفح.
 
-لأغراض المناقشة، تم تجميد `V5.2` كـ **Final Defense Release**. توجد إعدادات الإصدار في `configs/v5.2-final.yaml`، ودليل التشغيل في `DEFENSE_RUNBOOK.md`، وحالة الإصدار في `RELEASE_STATUS.md`. أما `V6.1` فهو امتداد Real-World موثق في فصل العمل المستقبلي ولا يدخل في النتائج الأساسية.
+## المعمارية
 
-## التشغيل المحلي
+![Masar60 architecture](docs/assets/masar60-architecture.png)
 
-### المتطلبات الأساسية
+المخطط قابل للتحرير من خلال [`docs/architecture.mmd`](docs/architecture.mmd).
+
+### مكونات V5.2
+
+- `CNN encoder` مع `ConvGRU + GroupNorm` للذاكرة الزمنية.
+- `3D BEV perception` لخريطة الطريق والعوائق الحالية والمستقبلية.
+- `Depth bins` لتقدير العمق من صورة الكاميرا.
+- `Waypoint prediction` للتنبؤ بالمسار المستقبلي.
+- `Signed vehicle control` للتوجيه والتسارع والكبح.
+- تدريب مرحلي يتضمن `Behavior Cloning / BPTT` ثم `DAgger` و`Residual PPO` في مراحل التطوير.
+- تصدير `ONNX` مع فحص parity عددي بين النموذج الأصلي والنموذج المصدّر.
+
+## النتائج الرئيسية — V5.2 Defense Release
+
+النتائج مأخوذة من تقرير التقييم المحفوظ في [`eval_and_demos/Masar60_V52_Eval_Report.json`](eval_and_demos/Masar60_V52_Eval_Report.json)، ولا تعني تشغيل تجربة جديدة عند قراءة هذا المستودع.
+
+| Regime | Progress | Laps | Collisions | Road IoU | Obstacle IoU | Future IoU | Waypoint ADE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Daylight** | **92.6%** | 3/4 | 37 | 0.897 | 0.420 | **0.368** | 2.400 m |
+| **Night** | **95.6%** | 1/4 | **33** | **0.870** | **0.388** | 0.271 | **2.520 m** |
+| **Night Fog** | 86.5% | 0/4 | **49** | 0.724 | 0.259 | 0.173 | 3.340 m |
+
+### قراءة النتائج
+
+- أكبر تحسن ظهر في `Night`: ارتفع `Progress` من `60.9%` في V5.1 إلى `95.6%`، وانخفضت التصادمات من `99` إلى `33`.
+- تحسن `Night Fog` في التقدم وتقليل التصادمات، لكنه بقي أصعب نمط ولم يحقق إكمالًا كاملًا.
+- في `Daylight` بقي التقدم قريبًا من V5.1، مع تحسن في `Obstacle IoU` و`Future IoU`، مقابل ارتفاع التصادمات وخطأ العمق.
+- فروقات `ONNX parity` في التقرير من رتبة `1e-5` تقريبًا.
+
+للاطلاع على الأرقام التفصيلية ومقارنة V5.1/V5.2، راجع [`analysis/V5.2_vs_V6.1_COMPARISON.md`](analysis/V5.2_vs_V6.1_COMPARISON.md) و[`tools/summarize_v52_results.py`](tools/summarize_v52_results.py).
+
+## تشغيل المشروع محليًا
+
+### المتطلبات
 
 - Python 3.10+
-- NumPy
 - PyTorch
+- NumPy
 - OpenCV
 - ONNX Runtime
 - tqdm
-
-يمكن تثبيت الحد الأدنى عبر:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-فحص الصياغة:
-
-```bash
-python -m compileall src
-```
-
-فحص الإصدار والتقارير المحفوظة:
+### فحص الإصدار
 
 ```bash
 python3 tools/validate_release.py
 python3 tools/summarize_v52_results.py
+python3 -m compileall -q src tools
 ```
 
-الأداة الثانية تولد جدول regression من تقريري V5.1 وV5.2 دون إعادة تدريب أو الادعاء بتنفيذ تجربة جديدة.
+أدوات التحقق تقرأ artifacts والتقارير المحفوظة فقط؛ لا تعيد التدريب ولا تدّعي تنفيذ تجربة جديدة.
 
 ### تشغيل WebSim
-
-افتح الملف التالي مباشرة في المتصفح:
 
 ```text
 websim/Masar60_V52_Autonomous_WebSim.html
 ```
 
-الواجهة self-contained ولا تحتاج إلى خادم أو اتصال بالإنترنت.
+افتح الملف مباشرة في المتصفح. الواجهة self-contained ولا تحتاج إلى خادم أو اتصال بالإنترنت.
 
 ### تشغيل دفاتر التدريب
 
-الدفاتر مكتوبة أساسًا لـ Google Colab وتستخدم Google Drive لتحميل checkpoints وملفات البيانات. لتشغيلها محليًا، عدّل `OUT_DIR` و`CKPT_DIR` ومواقع ملفات `.npz` و`.pt`، ثم ثبّت حزم PyTorch وONNX Runtime المناسبة للعتاد.
+الدفاتر الأصلية مهيأة أساسًا لـ Google Colab وتستخدم Google Drive لتحميل البيانات وcheckpoints. للتشغيل المحلي يجب تعديل `OUT_DIR` و`CKPT_DIR` ومسارات ملفات `.npz` و`.pt`، ثم توفير PyTorch وONNX Runtime المناسبين للعتاد.
 
-## النتائج المختصرة
+## خريطة المستودع
 
-### V5.2 — المحاكاة
+```text
+src/                 نموذج V5.x، البيئة، وأدوات بناء البيانات
+notebooks/           دفاتر V5.1 وV5.2 الأصلية
+websim/              واجهة HTML مستقلة للمحاكاة والعرض
+eval_and_demos/      تقارير التقييم المحفوظة بصيغة JSON
+configs/             إعدادات Defense Release لـ V5.2
+analysis/             المقارنة والتحليل ومخطط الدمج المستقبلي
+tools/               أدوات التحقق وتلخيص regression
+docs/                المخطط المعماري وأصول العرض
+v6.1/                فرع الإدراك الواقعي والتقرير التقني
+```
 
-المقارنة مأخوذة من `eval_and_demos/Masar60_V52_Eval_Report.json` على مسارات اختبار محجوزة وبذور 42 و77:
+## وثائق المناقشة
 
-| الحالة | المؤشر | V5.1 | V5.2 | الملاحظة |
-|---|---:|---:|---:|---|
-| Daylight | متوسط التقدم | 92.2% | 92.6% | تحسن طفيف |
-| Daylight | Future IoU | 0.267 | 0.368 | تحسن واضح |
-| Daylight | التصادمات | 10 | 37 | تراجع يحتاج تحقيقًا |
-| Night | متوسط التقدم | 60.9% | 95.6% | تحسن كبير |
-| Night | التصادمات | 99 | 33 | تحسن كبير |
-| Night-fog | متوسط التقدم | 78.9% | 86.5% | تحسن |
-| Night-fog | التصادمات | 110 | 49 | تحسن |
-| Night-fog | Brake F1 | 0.428 | 0.389 | تراجع |
-| Night-fog | Depth MAE | 0.66m | 0.90m | تراجع |
+- [`DEFENSE_RUNBOOK.md`](DEFENSE_RUNBOOK.md): خطوات العرض والتشغيل في المناقشة.
+- [`RELEASE_STATUS.md`](RELEASE_STATUS.md): سياسة تجميد الإصدار وحالة artifacts.
+- [`configs/v5.2-final.yaml`](configs/v5.2-final.yaml): إعدادات التقييم النهائي.
+- [`THESIS_OUTLINE_V5.2_PRIMARY_V6.1_FUTURE.md`](THESIS_OUTLINE_V5.2_PRIMARY_V6.1_FUTURE.md): هيكل الرسالة الجامعية.
+- [`analysis/V5.2_vs_V6.1_COMPARISON.md`](analysis/V5.2_vs_V6.1_COMPARISON.md): مقارنة تفصيلية بين الفرعين.
 
-كما تم التحقق من تصدير ONNX بفروقات قصوى صغيرة تقريبًا من رتبة `1e-5` في تقرير V5.2.
+## حدود الاستخدام
 
-### V6.1 — البيانات الحقيقية
+هذا مشروع أكاديمي تجريبي. النتائج محصورة في بيئة المحاكاة والتقارير المحددة، ولا تثبت السلامة أو الجاهزية للاستخدام الواقعي. لا تُرفع datasets أو checkpoints أو مفاتيح API إلى GitHub؛ الملفات الكبيرة والأسرار مستبعدة عبر `.gitignore`.
 
-V6.1 فرع مستقل للتعامل مع صور الطرق الحقيقية. وفق التقرير التقني التكميلي، انخفض خطأ المسار `ADE` في المشهد النهاري من `4.900m` في V6.0 إلى `1.800m`، وفي المشهد الليلي من `17.734m` إلى `0.176m`. وانخفض `FDE` من `8.866m` إلى `4.019m` نهارًا، ومن `30.302m` إلى `0.324m` ليلًا.
+## المصدر والحالة
 
-هذه المقارنة تحتاج حذرًا: عدد المشاهد محدود، وتعريف `Vehicle IoU` مختلف بين V6.0 وV6.1، لذلك لا يصح دمج أرقام V6.1 مباشرة مع تصادمات و`BEV IoU` الخاصة بمحاكاة V5.2. كما أن التقرير يذكر بقاء ضعف في `occupancy` و`depth`، خصوصًا في الليل.
-
-## ملاحظات هندسية مهمة
-
-1. تحسن V5.2 في الليل، لكنه ليس تحسينًا شاملًا: ارتفعت بعض مؤشرات BEV والتقدم، بينما تراجعت جودة العمق والكبح، وارتفعت تصادمات daylight.
-2. V6.1 ليس تدريبًا تكميليًا مباشرًا لـ V5.2؛ هو فرع real-world منفصل بتدريب إشرافي متعدد المهام على تسجيلات حقيقية.
-3. نتائج V5.2 لا تكفي لاعتبار النظام آمنًا أو صالحًا للاستخدام الواقعي، ونتائج V6.1 لا تثبت قيادة فعلية على الطريق.
-4. يجب فصل train/validation/test حسب المشهد، وتوحيد قناع `FOV` وتعريف `IoU` قبل المقارنات الكمية.
-5. يوصى بإضافة اختبارات regression آلية لمؤشرات التصادم والكبح والعمق والمسار قبل أي ترقية لاحقة.
-6. لا ترفع checkpoints أو datasets أو الأسرار إلى GitHub. استخدم Git LFS أو تخزينًا خارجيًا عند الحاجة، مع توثيق SHA-256 للملفات القابلة للتنزيل.
-
-## المصدر
-
-المصدر الأصلي: مجلد Google Drive الذي زوّد به صاحب المشروع. تمت مزامنة الملفات البرمجية والتوثيقية الخفيفة فقط، مع إبقاء الملفات الثنائية والبيانات الكبيرة خارج المستودع.
+تمت مزامنة الملفات البرمجية والتوثيقية الخفيفة من مشروع Google Drive الأصلي. حالة المناقشة الحالية: **V5.2 Final Defense Release**، مع توثيق `V6.1` كـ **Future Work**.

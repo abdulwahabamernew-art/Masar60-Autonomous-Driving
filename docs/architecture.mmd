@@ -1,0 +1,13 @@
+flowchart LR
+    A[Camera frame] --> B[CNN encoder\nConvGRU temporal memory]
+    B --> C[3D BEV perception]
+    B --> D[Depth bins]
+    B --> E[Waypoint prediction]
+    C --> F[Road and obstacle maps]
+    D --> F
+    E --> G[Signed vehicle control]
+    F --> G
+    G --> H[Closed-loop simulator\nDaylight / Night / Night Fog]
+    H --> I[Evaluation report\nProgress / collisions / IoU / ADE]
+    I --> J[ONNX export + parity check]
+    K[V6.1 future branch\nnuScenes mini real images] -. future extension .-> B

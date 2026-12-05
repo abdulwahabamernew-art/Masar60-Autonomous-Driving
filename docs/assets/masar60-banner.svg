@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="420" viewBox="0 0 1600 420" role="img" aria-labelledby="title desc">
+  <title id="title">Masar60 Autonomous Driving</title>
+  <desc id="desc">A dark cyan and emerald research banner for the Masar60 V5.2 autonomous driving simulator.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#05080f"/><stop offset="0.55" stop-color="#0b1726"/><stop offset="1" stop-color="#071d1d"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#172238"/><stop offset="0.5" stop-color="#243653"/><stop offset="1" stop-color="#172238"/>
+    </linearGradient>
+    <filter id="glow"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1600" height="420" fill="url(#bg)"/>
+  <path d="M0 330 C380 285 560 295 800 330 C1050 365 1270 345 1600 300 L1600 420 L0 420Z" fill="url(#road)" opacity=".96"/>
+  <path d="M120 390 L680 325 M1480 390 L920 325" stroke="#22d3ee" stroke-width="3" opacity=".7"/>
+  <path d="M760 412 L790 350 M845 412 L820 350" stroke="#f8fafc" stroke-width="8" stroke-dasharray="26 22" opacity=".9"/>
+  <g filter="url(#glow)" fill="none" stroke="#22d3ee" stroke-width="3" opacity=".75">
+    <path d="M1080 90 L1240 90 L1240 230 L1080 230Z"/>
+    <path d="M1115 125 L1205 125 M1115 160 L1205 160 M1115 195 L1170 195"/>
+  </g>
+  <g transform="translate(106,112)">
+    <rect width="112" height="112" rx="28" fill="#10263a" stroke="#22d3ee" stroke-width="3"/>
+    <path d="M28 70 L44 40 L68 40 L84 70 L76 88 L36 88Z" fill="#10b981" opacity=".9"/>
+    <circle cx="42" cy="76" r="7" fill="#05080f"/><circle cx="70" cy="76" r="7" fill="#05080f"/>
+    <path d="M52 50 L60 50" stroke="#f1f5f9" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <text x="250" y="162" fill="#f1f5f9" font-family="Arial, sans-serif" font-size="68" font-weight="700">Masar60</text>
+  <text x="254" y="220" fill="#22d3ee" font-family="Arial, sans-serif" font-size="30" letter-spacing="3">AUTONOMOUS DRIVING RESEARCH</text>
+  <text x="254" y="275" fill="#cbd5e1" font-family="Arial, sans-serif" font-size="25">V5.2 Closed-Loop Simulation  •  V6.1 Real-World Future Work</text>
+  <rect x="254" y="304" width="190" height="42" rx="21" fill="#10b981" opacity=".18" stroke="#10b981"/>
+  <text x="349" y="332" text-anchor="middle" fill="#6ee7b7" font-family="Arial, sans-serif" font-size="19" font-weight="700">DEFENSE RELEASE</text>
+</svg>
