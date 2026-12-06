@@ -2,6 +2,8 @@
 
 ملف `Masar60_V52_Autonomous_WebSim.html` هو محاكي HTML مستقل للعرض المحلي. لا تحاول فتحه من صفحة ملفات GitHub العادية (`/blob/`)؛ GitHub يعرض المصدر فقط ولا ينفذ HTML داخل مستودع الملفات.
 
+يحتوي `index.html` على صفحة تعريفية مختصرة للمشروع وزر مباشر لتشغيل المحاكي.
+
 ## التشغيل المحلي دون إنترنت
 
 من مجلد المشروع:
@@ -30,4 +32,10 @@ http://localhost:8000/Masar60_V52_Autonomous_WebSim.html
 https://abdulwahabamernew-art.github.io/Masar60-Autonomous-Driving/
 ```
 
-المستودع الحالي خاص (`Private`). إذا لم يدعم حساب GitHub نشر Pages للمستودعات الخاصة، يجب إبقاء المستودع خاصًا وتشغيل WebSim محليًا، أو إنشاء مستودع Pages عام منفصل بعد مراجعة قرار الخصوصية.
+صفحة المحاكي المباشرة:
+
+```text
+https://abdulwahabamernew-art.github.io/Masar60-Autonomous-Driving/Masar60_V52_Autonomous_WebSim.html
+```
+
+المستودع عام (`Public`) حتى تكون صفحة العرض متاحة للمناقشة والمشاركة.

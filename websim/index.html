@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Masar60 V5.2 — منصة ومحاكي قيادة ذاتية ثلاثي الأبعاد مع 3D BEV Perception وClosed-Loop Control.">
+  <title>Masar60 V5.2 — محاكي القيادة الذاتية</title>
+  <style>
+    :root {
+      --bg: #06111f;
+      --panel: rgba(12, 32, 54, .82);
+      --panel-border: rgba(126, 224, 255, .22);
+      --text: #eef8ff;
+      --muted: #b8cddd;
+      --cyan: #5cddff;
+      --green: #63e6be;
+      --blue: #229bd1;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--text);
+      font-family: Tahoma, Arial, sans-serif;
+      background:
+        radial-gradient(circle at 75% 15%, rgba(29, 154, 208, .25), transparent 32rem),
+        linear-gradient(135deg, #06111f 0%, #0a2036 52%, #071523 100%);
+    }
+
+    .shell {
+      width: min(1080px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 32px 0 28px;
+    }
+
+    .hero {
+      min-height: 620px;
+      display: grid;
+      align-items: center;
+      padding: clamp(28px, 6vw, 72px);
+      border: 1px solid var(--panel-border);
+      border-radius: 28px;
+      background: linear-gradient(135deg, rgba(15, 47, 76, .92), rgba(7, 20, 35, .86));
+      box-shadow: 0 24px 80px rgba(0, 0, 0, .32);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .hero::after {
+      content: "";
+      position: absolute;
+      width: 420px;
+      height: 420px;
+      left: -180px;
+      bottom: -200px;
+      border-radius: 50%;
+      border: 1px solid rgba(92, 221, 255, .18);
+      box-shadow: 0 0 0 34px rgba(92, 221, 255, .04), 0 0 0 70px rgba(92, 221, 255, .025);
+      pointer-events: none;
+    }
+
+    .eyebrow {
+      color: var(--green);
+      font-size: .9rem;
+      font-weight: 700;
+      letter-spacing: .08em;
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      max-width: 760px;
+      margin: 0;
+      color: var(--cyan);
+      font-size: clamp(2.1rem, 6vw, 4.8rem);
+      line-height: 1.12;
+    }
+
+    .subtitle {
+      max-width: 760px;
+      margin: 24px 0 0;
+      color: var(--muted);
+      font-size: clamp(1rem, 2vw, 1.25rem);
+      line-height: 2;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 32px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 50px;
+      padding: 0 22px;
+      border-radius: 12px;
+      color: #03111c;
+      background: var(--cyan);
+      font-weight: 800;
+      text-decoration: none;
+      transition: transform .2s ease, background .2s ease, box-shadow .2s ease;
+      box-shadow: 0 8px 24px rgba(92, 221, 255, .18);
+    }
+
+    .button:hover {
+      color: #03111c;
+      background: #9beaff;
+      transform: translateY(-2px);
+      box-shadow: 0 12px 28px rgba(92, 221, 255, .3);
+    }
+
+    .button.secondary {
+      color: var(--text);
+      background: rgba(255, 255, 255, .08);
+      border: 1px solid rgba(255, 255, 255, .18);
+      box-shadow: none;
+    }
+
+    .button.secondary:hover { color: var(--text); background: rgba(255, 255, 255, .15); }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 30px;
+    }
+
+    .feature {
+      padding: 18px;
+      border: 1px solid rgba(255, 255, 255, .1);
+      border-radius: 16px;
+      background: rgba(3, 14, 26, .42);
+    }
+
+    .feature strong { display: block; color: var(--green); font-size: 1rem; margin-bottom: 8px; }
+    .feature span { color: var(--muted); font-size: .88rem; line-height: 1.7; }
+
+    footer { padding: 20px 4px 0; color: #92a9bb; font-size: .86rem; text-align: center; }
+
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 20px, 620px); padding-top: 10px; }
+      .hero { min-height: auto; padding: 30px 22px; border-radius: 20px; }
+      .features { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @media (max-width: 420px) {
+      .features { grid-template-columns: 1fr; }
+      .button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="hero" aria-labelledby="project-title">
+      <div>
+        <div class="eyebrow">MASAR60 · V5.2 DEFENSE RELEASE</div>
+        <h1 id="project-title">محاكي القيادة الذاتية ثلاثي الأبعاد</h1>
+        <p class="subtitle">
+          تجربة تفاعلية لنظام قيادة ذاتية مغلق الحلقة تجمع بين
+          <strong>3D BEV Perception</strong> و<strong>Depth Estimation</strong>
+          و<strong>MTP Waypoint Prediction</strong> و<strong>Vehicle Control</strong>.
+        </p>
+
+        <div class="actions">
+          <a class="button" href="./Masar60_V52_Autonomous_WebSim.html">تشغيل محاكي القيادة الذاتية</a>
+          <a class="button secondary" href="https://github.com/abdulwahabamernew-art/Masar60-Autonomous-Driving" target="_blank" rel="noopener">عرض المستودع على GitHub</a>
+        </div>
+
+        <div class="features" aria-label="مكونات المشروع">
+          <div class="feature"><strong>3D BEV</strong><span>إدراك مكاني ورادار حي من منظور علوي.</span></div>
+          <div class="feature"><strong>Depth</strong><span>خريطة عمق عصبية مدعومة بلوحة RGB.</span></div>
+          <div class="feature"><strong>MTP</strong><span>تنبؤ بالمسار ونقاط الطريق المستقبلية.</span></div>
+          <div class="feature"><strong>Closed Loop</strong><span>توجيه وتسارع وفرامل داخل المحاكاة.</span></div>
+        </div>
+      </div>
+    </section>
+    <footer>Masar60 V5.2 · V6.1 محفوظ كامتداد مستقبلي للإدراك الواقعي</footer>
+  </main>
+</body>
+</html>

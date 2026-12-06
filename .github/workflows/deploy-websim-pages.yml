@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'websim/index.html'
       - 'websim/Masar60_V52_Autonomous_WebSim.html'
       - '.github/workflows/deploy-websim-pages.yml'
 
@@ -35,7 +36,7 @@ jobs:
       - name: Build WebSim site
         run: |
           mkdir -p _site
-          cp websim/Masar60_V52_Autonomous_WebSim.html _site/index.html
+          cp websim/index.html _site/index.html
           cp websim/Masar60_V52_Autonomous_WebSim.html _site/Masar60_V52_Autonomous_WebSim.html
 
       - name: Upload Pages artifact
