@@ -40,6 +40,63 @@
           }
           return out;
         }
+        if (k === 3 && pad === 1 && stride === 1 && (Co % 4 === 0) && ((H * W) % 4 === 0)) {
+          const HW = H * W;
+          const K = C * 9;
+          const col = new Float32Array(K * HW);
+          for (let ci = 0; ci < C; ci++) {
+            const iBase = ci * HW;
+            const kBase = ci * 9 * HW;
+            for (let kh = 0; kh < 3; kh++) {
+              const dh = kh - 1;
+              for (let kw = 0; kw < 3; kw++) {
+                const dw = kw - 1;
+                const cRow = kBase + (kh * 3 + kw) * HW;
+                for (let oh = 0; oh < H; oh++) {
+                  const ih = oh + dh;
+                  if (ih < 0 || ih >= H) continue;
+                  const srcRow = iBase + ih * W;
+                  const dstRow = cRow + oh * W;
+                  const owStart = dw < 0 ? 1 : 0;
+                  const owEnd = dw > 0 ? W - 1 : W;
+                  for (let ow = owStart; ow < owEnd; ow++) col[dstRow + ow] = inp[srcRow + ow + dw];
+                }
+              }
+            }
+          }
+          for (let co = 0; co < Co; co += 4) {
+            const bv0 = b[co], bv1 = b[co + 1], bv2 = b[co + 2], bv3 = b[co + 3];
+            const w0 = co * K, w1 = w0 + K, w2 = w1 + K, w3 = w2 + K;
+            const o0 = co * HW, o1 = o0 + HW, o2 = o1 + HW, o3 = o2 + HW;
+            for (let hw = 0; hw < HW; hw += 4) {
+              let a00 = bv0, a01 = bv0, a02 = bv0, a03 = bv0;
+              let a10 = bv1, a11 = bv1, a12 = bv1, a13 = bv1;
+              let a20 = bv2, a21 = bv2, a22 = bv2, a23 = bv2;
+              let a30 = bv3, a31 = bv3, a32 = bv3, a33 = bv3;
+              for (let kk_i = 0; kk_i < K; kk_i++) {
+                const cOff = kk_i * HW + hw;
+                const x0 = col[cOff], x1 = col[cOff + 1], x2 = col[cOff + 2], x3 = col[cOff + 3];
+                const wt0 = w[w0 + kk_i], wt1 = w[w1 + kk_i], wt2 = w[w2 + kk_i], wt3 = w[w3 + kk_i];
+                a00 += x0 * wt0; a01 += x1 * wt0; a02 += x2 * wt0; a03 += x3 * wt0;
+                a10 += x0 * wt1; a11 += x1 * wt1; a12 += x2 * wt1; a13 += x3 * wt1;
+                a20 += x0 * wt2; a21 += x1 * wt2; a22 += x2 * wt2; a23 += x3 * wt2;
+                a30 += x0 * wt3; a31 += x1 * wt3; a32 += x2 * wt3; a33 += x3 * wt3;
+              }
+              if (relu) {
+                out[o0 + hw] = a00 > 0 ? a00 : 0; out[o0 + hw + 1] = a01 > 0 ? a01 : 0; out[o0 + hw + 2] = a02 > 0 ? a02 : 0; out[o0 + hw + 3] = a03 > 0 ? a03 : 0;
+                out[o1 + hw] = a10 > 0 ? a10 : 0; out[o1 + hw + 1] = a11 > 0 ? a11 : 0; out[o1 + hw + 2] = a12 > 0 ? a12 : 0; out[o1 + hw + 3] = a13 > 0 ? a13 : 0;
+                out[o2 + hw] = a20 > 0 ? a20 : 0; out[o2 + hw + 1] = a21 > 0 ? a21 : 0; out[o2 + hw + 2] = a22 > 0 ? a22 : 0; out[o2 + hw + 3] = a23 > 0 ? a23 : 0;
+                out[o3 + hw] = a30 > 0 ? a30 : 0; out[o3 + hw + 1] = a31 > 0 ? a31 : 0; out[o3 + hw + 2] = a32 > 0 ? a32 : 0; out[o3 + hw + 3] = a33 > 0 ? a33 : 0;
+              } else {
+                out[o0 + hw] = a00; out[o0 + hw + 1] = a01; out[o0 + hw + 2] = a02; out[o0 + hw + 3] = a03;
+                out[o1 + hw] = a10; out[o1 + hw + 1] = a11; out[o1 + hw + 2] = a12; out[o1 + hw + 3] = a13;
+                out[o2 + hw] = a20; out[o2 + hw + 1] = a21; out[o2 + hw + 2] = a22; out[o2 + hw + 3] = a23;
+                out[o3 + hw] = a30; out[o3 + hw + 1] = a31; out[o3 + hw + 2] = a32; out[o3 + hw + 3] = a33;
+              }
+            }
+          }
+          return out;
+        }
         if (k === 3 && pad === 1) {
           const Hp = H + 2, Wp = W + 2, pHW = Hp * Wp;
           const padded = new Float32Array(C * pHW);
@@ -154,6 +211,17 @@
         x = this.conv2d(x, 48, 14, 24, W.enc2_w, W.enc2_b, 64, 3, 2, 1, true);
         x = this.conv2d(x, 64, 7, 12, W.enc3_w, W.enc3_b, 64, 3, 1, 1, true);
 
+        // 1b. CNN Encoder Spatial Saliency [7x12] (mean channel activation energy)
+        const saliency = new Float32Array(84);
+        let salMax = 1e-6;
+        for (let hw = 0; hw < 84; hw++) {
+          let sum = 0;
+          for (let c = 0; c < 64; c++) sum += Math.abs(x[c * 84 + hw]);
+          saliency[hw] = sum / 64.0;
+          if (saliency[hw] > salMax) salMax = saliency[hw];
+        }
+        for (let hw = 0; hw < 84; hw++) saliency[hw] /= salMax;
+
         // 2. Depth probs [12, 7, 12] + Context [32, 7, 12] + Expected Depth [7, 12]
         const dLog = this.conv2d(x, 64, 7, 12, W.dep_w, W.dep_b, 12, 1, 1, 0, false);
         const ctx = this.conv2d(x, 64, 7, 12, W.ctx_w, W.ctx_b, 32, 1, 1, 0, false);
@@ -236,7 +304,7 @@
 
         const sa = this.linear(pFeat, W.ctrl_w, W.ctrl_b, 2, 96, 'tanh');
         const ctrl = new Float32Array([sa[0], sa[1] > 0 ? sa[1] : 0, sa[1] < 0 ? -sa[1] : 0]);
-        return { ctrl, wpModes, modeProbs, bevProbs, depthPred, hNext };
+        return { ctrl, wpModes, modeProbs, bevProbs, depthPred, saliency, hNext };
       }
     }
 
@@ -404,6 +472,9 @@
       focusBtn: document.getElementById('focusBtn'),
       focusIcon: document.getElementById('focusIcon'),
       arBtn: document.getElementById('arBtn'),
+      cvModeBtn: document.getElementById('cvModeBtn'),
+      futTag: document.getElementById('futTag'),
+      futCaption: document.getElementById('futCaption'),
       heatToggleBtn: document.getElementById('heatToggleBtn'),
       statusDot: document.getElementById('statusDot'),
       hudModeText: document.getElementById('hudModeText'),
@@ -469,11 +540,15 @@
       if (syncBrain) syncBrain.reset();
     }
 
-    let sim = null, weatherKey = 'daylight', camMode = 'chase';
+    let sim = null, weatherKey = 'daylight', camMode = 'chase', camDisplayYaw = 0;
     let autoMode = true, blindfold = false, paused = false;
-    let arOverlay = true, heatmapMode = false, simSpeed = 1;
+    let arOverlay = true, heatmapMode = false, cvAnalysisMode = false, simSpeed = 1;
+    let lastSensorRGBA = null;
     let lastSteer = 0, lastThr = 0, lastBrk = 0, lastMs = 0, lastOut = null, lastTtc = Infinity;
+    let netSteer = 0, netThr = 0, netBrk = 0;
+    let worldWps = [], inferSnap = null;
     let manSteer = 0, manThr = 0, manBrk = 0;
+    let autoStepBudget = 0;
     let toastTimer = null, zoomTargetId = null, needsRender = true;
     const keys = {};
 
@@ -502,9 +577,13 @@
         telemetryLog: [], sumSpeed: 0, maxAbsLat: 0, minTtc: Infinity, sumInferMs: 0, inferCount: 0,
       };
       updateDynAgents(0);
+      camDisplayYaw = sim.yaw;
       resetBrain();
       lastSteer = lastThr = lastBrk = 0;
+      netSteer = netThr = netBrk = 0;
+      worldWps = []; inferSnap = null;
       manSteer = manThr = manBrk = 0;
+      autoStepBudget = 0;
       lastOut = null;
       lastTtc = Infinity;
       needsRender = true;
@@ -632,6 +711,19 @@
       }
 
       return st;
+    }
+
+    // Pre-rendered warm streetlight glow sprite for 60 FPS night rendering
+    const lampGlowCvs = document.createElement('canvas');
+    lampGlowCvs.width = 64; lampGlowCvs.height = 64;
+    {
+      const lgCtx = lampGlowCvs.getContext('2d');
+      const g = lgCtx.createRadialGradient(32, 32, 2, 32, 32, 32);
+      g.addColorStop(0, 'rgba(253, 224, 140, 0.72)');
+      g.addColorStop(0.45, 'rgba(253, 224, 140, 0.22)');
+      g.addColorStop(1, 'rgba(253, 224, 140, 0.0)');
+      lgCtx.fillStyle = g;
+      lgCtx.fillRect(0, 0, 64, 64);
     }
 
     // --- Exact 96x54 Sensor Renderer + Display-Only Visual & AR Upgrades ---
@@ -777,246 +869,482 @@
       }
     }
 
-    function drawDisplayTrafficCar(ctx, u0, v0, x1, y1, pw, ph, o, colFn, wp, zd) {
-      // Ground contact shadow
-      ctx.fillStyle = 'rgba(2, 6, 12, 0.52)';
+    function projLocal(proj, ox, oz, yaw, lx, ly, lz) {
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      return proj(ox + lx * cy + lz * sy, ly, oz - lx * sy + lz * cy);
+    }
+
+    function drawPoly(ctx, pts, fillStyle, strokeStyle = null, lineWidth = 1) {
+      for (let i = 0; i < pts.length; i++) if (!pts[i]) return false;
       ctx.beginPath();
-      ctx.ellipse(u0, v0 + 1.5, pw * 0.54, Math.max(2.5, ph * 0.13), 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Rear tires & wheel arches
-      const ww = Math.max(2.5, pw * 0.165), wh = Math.max(2.5, ph * 0.22);
-      ctx.fillStyle = colFn([12, 16, 24]);
-      ctx.beginPath();
-      ctx.roundRect(x1 + pw * 0.03, v0 - wh * 0.9, ww, wh, 2);
-      ctx.roundRect(x1 + pw - pw * 0.03 - ww, v0 - wh * 0.9, ww, wh, 2);
-      ctx.fill();
-      if (pw > 34) {
-        ctx.fillStyle = colFn([71, 85, 105]);
-        ctx.fillRect(x1 + pw * 0.06, v0 - wh * 0.55, ww * 0.45, wh * 0.25);
-        ctx.fillRect(x1 + pw - pw * 0.06 - ww * 0.45, v0 - wh * 0.55, ww * 0.45, wh * 0.25);
-      }
-
-      const cabY = y1 + ph * 0.38;
-      const bodyH = v0 - cabY - ph * 0.06;
-
-      // Side wing mirrors
-      if (pw > 26) {
-        ctx.fillStyle = colFn(shadeRGB(o.col, 0.85));
-        const mw = Math.max(2, pw * 0.075), mh = Math.max(2, ph * 0.09);
-        ctx.fillRect(x1 - mw * 0.65, cabY - mh * 0.35, mw, mh);
-        ctx.fillRect(x1 + pw - mw * 0.35, cabY - mh * 0.35, mw, mh);
-      }
-
-      // Sloped panoramic cabin / fastback roof (trapezoid)
-      const roofTopW = pw * 0.58;
-      const roofBotW = pw * 0.82;
-      ctx.fillStyle = colFn(shadeRGB(o.col, 0.92, 12));
-      ctx.beginPath();
-      ctx.moveTo(u0 - roofTopW * 0.5, y1);
-      ctx.lineTo(u0 + roofTopW * 0.5, y1);
-      ctx.lineTo(u0 + roofBotW * 0.5, cabY + 1);
-      ctx.lineTo(u0 - roofBotW * 0.5, cabY + 1);
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.closePath();
-      ctx.fill();
+      if (fillStyle) { ctx.fillStyle = fillStyle; ctx.fill(); }
+      if (strokeStyle) { ctx.strokeStyle = strokeStyle; ctx.lineWidth = lineWidth; ctx.stroke(); }
+      return true;
+    }
 
-      // Rear windshield with glossy dark tint & reflection
-      const winTopW = pw * 0.48, winBotW = pw * 0.68;
-      ctx.fillStyle = colFn([20, 28, 40]);
-      ctx.beginPath();
-      ctx.moveTo(u0 - winTopW * 0.5, y1 + ph * 0.06);
-      ctx.lineTo(u0 + winTopW * 0.5, y1 + ph * 0.06);
-      ctx.lineTo(u0 + winBotW * 0.5, cabY - ph * 0.02);
-      ctx.lineTo(u0 - winBotW * 0.5, cabY - ph * 0.02);
-      ctx.closePath();
-      ctx.fill();
+    function drawDisplayTrafficCar(ctx, proj, o, colFn, wp, zd, camX, camZ, simYaw) {
+      const ox = o.x, oz = o.z, yaw = o.yaw || simYaw;
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      const P = (lx, ly, lz) => proj(ox + lx * cy + lz * sy, ly, oz - lx * sy + lz * cy);
 
-      if (ph > 16) {
-        ctx.fillStyle = 'rgba(186, 230, 253, 0.24)';
-        ctx.beginPath();
-        ctx.moveTo(u0 - winTopW * 0.32, y1 + ph * 0.08);
-        ctx.lineTo(u0 - winTopW * 0.05, y1 + ph * 0.08);
-        ctx.lineTo(u0 - winBotW * 0.22, cabY - ph * 0.04);
-        ctx.lineTo(u0 - winBotW * 0.38, cabY - ph * 0.04);
-        ctx.closePath();
-        ctx.fill();
+      // Variant proportions by car color index (sedan / sport / suv)
+      const variant = (o.col[0] + o.col[1]) % 3;
+      const hw = 0.96;
+      const hl = variant === 1 ? 1.98 : 1.88;
+      const yBase = 0.16;
+      const yBelt = variant === 2 ? 0.88 : 0.78;
+      const yRoof = variant === 2 ? 1.48 : 1.38;
+      const cabW = hw * 0.74;
+      const cabRearZ = variant === 2 ? -hl * 0.78 : -hl * 0.56;
+      const cabFrontZ = hl * 0.36;
+
+      // 3D Ground contact shadow
+      drawPoly(ctx, [
+        P(-hw * 1.12, 0.01, -hl * 1.06), P(hw * 1.12, 0.01, -hl * 1.06),
+        P(hw * 1.12, 0.01, hl * 1.06), P(-hw * 1.12, 0.01, hl * 1.06)
+      ], 'rgba(2, 6, 12, 0.52)');
+
+      // Determine visible side relative to camera
+      const toCamX = camX - ox, toCamZ = camZ - oz;
+      const sideDot = toCamX * cy - toCamZ * sy;
+      const sideSign = sideDot >= 0 ? 1 : -1;
+      const sx = sideSign * hw;
+
+      // Draw wheels on visible side + rear wheels
+      const wheelCol = colFn([14, 18, 26]);
+      const rimCol = colFn([110, 122, 138]);
+      for (const wz of [-hl * 0.62, hl * 0.62]) {
+        const wPts = [
+          P(sx * 1.01, 0.0, wz - 0.32), P(sx * 1.01, 0.36, wz - 0.32),
+          P(sx * 1.01, 0.36, wz + 0.32), P(sx * 1.01, 0.0, wz + 0.32)
+        ];
+        drawPoly(ctx, wPts, wheelCol);
+        if (zd < 34) {
+          drawPoly(ctx, [
+            P(sx * 1.02, 0.09, wz - 0.16), P(sx * 1.02, 0.27, wz - 0.16),
+            P(sx * 1.02, 0.27, wz + 0.16), P(sx * 1.02, 0.09, wz + 0.16)
+          ], rimCol);
+        }
+      }
+      // Rear inner wheel arches
+      for (const rx of [-hw * 0.88, hw * 0.88]) {
+        const wL = rx - 0.14, wR = rx + 0.14;
+        drawPoly(ctx, [
+          P(wL, 0.0, -hl * 0.96), P(wR, 0.0, -hl * 0.96),
+          P(wR, 0.34, -hl * 0.96), P(wL, 0.34, -hl * 0.96)
+        ], wheelCol);
       }
 
-      // Sculpted lower body with metallic gradient
-      const bodyGrad = ctx.createLinearGradient(0, cabY, 0, cabY + bodyH);
-      bodyGrad.addColorStop(0, colFn(shadeRGB(o.col, 1.08, 16)));
-      bodyGrad.addColorStop(0.45, colFn(o.col));
-      bodyGrad.addColorStop(1, colFn(shadeRGB(o.col, 0.68)));
-      ctx.fillStyle = bodyGrad;
-      ctx.beginPath();
-      ctx.roundRect(x1, cabY, pw, bodyH, Math.max(2, pw * 0.06));
-      ctx.fill();
+      // Side body flank (when viewed at an angle on curves)
+      if (Math.abs(sideDot) > 0.25) {
+        drawPoly(ctx, [
+          P(sx, yBase, -hl), P(sx, yBelt, -hl),
+          P(sx, yBelt, hl), P(sx, yBase, hl)
+        ], colFn(shadeRGB(o.col, 0.78)));
+        // Side cabin & window
+        drawPoly(ctx, [
+          P(sx, yBelt, cabRearZ - 0.16), P(sideSign * cabW, yRoof, cabRearZ + 0.18),
+          P(sideSign * cabW, yRoof, cabFrontZ), P(sx, yBelt, cabFrontZ + 0.26)
+        ], colFn(shadeRGB(o.col, 0.84)));
+        drawPoly(ctx, [
+          P(sx * 0.96, yBelt + 0.06, cabRearZ - 0.06), P(sideSign * cabW * 0.98, yRoof - 0.05, cabRearZ + 0.22),
+          P(sideSign * cabW * 0.98, yRoof - 0.05, cabFrontZ - 0.04), P(sx * 0.96, yBelt + 0.06, cabFrontZ + 0.18)
+        ], colFn([20, 28, 40]));
+      }
 
-      // Rear bumper / diffuser & exhausts
-      if (ph > 18) {
-        const diffH = Math.max(2, ph * 0.12);
-        ctx.fillStyle = colFn([24, 30, 42]);
-        ctx.fillRect(x1 + pw * 0.12, cabY + bodyH - diffH, pw * 0.76, diffH);
-        if (pw > 38) {
-          ctx.fillStyle = colFn([203, 213, 225]);
-          ctx.fillRect(x1 + pw * 0.18, cabY + bodyH - diffH * 0.65, pw * 0.09, diffH * 0.4);
-          ctx.fillRect(x1 + pw * 0.73, cabY + bodyH - diffH * 0.65, pw * 0.09, diffH * 0.4);
-          // License plate recess
-          ctx.fillStyle = colFn([226, 232, 240]);
-          ctx.fillRect(u0 - pw * 0.10, cabY + ph * 0.26, pw * 0.20, Math.max(2, ph * 0.11));
+      // Hood / trunk deck & roof top
+      drawPoly(ctx, [
+        P(-hw, yBelt, -hl), P(hw, yBelt, -hl),
+        P(hw, yBelt, cabRearZ - 0.12), P(-hw, yBelt, cabRearZ - 0.12)
+      ], colFn(shadeRGB(o.col, 1.06, 12)));
+      drawPoly(ctx, [
+        P(-cabW, yRoof, cabRearZ + 0.18), P(cabW, yRoof, cabRearZ + 0.18),
+        P(cabW, yRoof, cabFrontZ), P(-cabW, yRoof, cabFrontZ)
+      ], colFn(shadeRGB(o.col, 1.12, 16)));
+
+      // Sloped rear windshield
+      drawPoly(ctx, [
+        P(-hw * 0.84, yBelt, cabRearZ - 0.12), P(hw * 0.84, yBelt, cabRearZ - 0.12),
+        P(cabW, yRoof, cabRearZ + 0.18), P(-cabW, yRoof, cabRearZ + 0.18)
+      ], colFn(shadeRGB(o.col, 0.92)));
+      drawPoly(ctx, [
+        P(-hw * 0.70, yBelt + 0.04, cabRearZ - 0.08), P(hw * 0.70, yBelt + 0.04, cabRearZ - 0.08),
+        P(cabW * 0.82, yRoof - 0.04, cabRearZ + 0.15), P(-cabW * 0.82, yRoof - 0.04, cabRearZ + 0.15)
+      ], colFn([18, 26, 38]));
+
+      // Rear fascia (bumper, body, LED taillights)
+      const rBL = P(-hw, yBase, -hl), rBR = P(hw, yBase, -hl);
+      const rTR = P(hw, yBelt, -hl), rTL = P(-hw, yBelt, -hl);
+      drawPoly(ctx, [rBL, rBR, rTR, rTL], colFn(o.col));
+
+      // Rear diffuser & license plate
+      if (zd < 40) {
+        drawPoly(ctx, [
+          P(-hw * 0.78, yBase, -hl - 0.01), P(hw * 0.78, yBase, -hl - 0.01),
+          P(hw * 0.72, yBase + 0.16, -hl - 0.01), P(-hw * 0.72, yBase + 0.16, -hl - 0.01)
+        ], colFn([24, 30, 42]));
+        if (zd < 28) {
+          drawPoly(ctx, [
+            P(-0.22, yBase + 0.24, -hl - 0.02), P(0.22, yBase + 0.24, -hl - 0.02),
+            P(0.22, yBase + 0.38, -hl - 0.02), P(-0.22, yBase + 0.38, -hl - 0.02)
+          ], colFn([226, 232, 240]));
         }
       }
 
-      // Glowing LED taillights & night halo
-      const tw = Math.max(2.5, pw * 0.20), th = Math.max(2, ph * 0.11);
-      const tlY = cabY + ph * 0.09;
-      if (wp.hl > 0.4 || zd < 22) {
-        ctx.save();
+      // LED Taillights + Night Halo
+      const tlL = P(-hw * 0.94, yBelt - 0.18, -hl - 0.02);
+      const tlR = P(hw * 0.94, yBelt - 0.18, -hl - 0.02);
+      if ((wp.hl > 0.4 || zd < 24) && tlL && tlR) {
+        const haloR = Math.max(4, 110 / zd);
         ctx.fillStyle = wp.hl > 0.4 ? 'rgba(255, 42, 35, 0.32)' : 'rgba(255, 42, 35, 0.16)';
         ctx.beginPath();
-        ctx.arc(x1 + pw * 0.12, tlY + th * 0.5, Math.max(4, pw * 0.20), 0, Math.PI * 2);
-        ctx.arc(x1 + pw * 0.88, tlY + th * 0.5, Math.max(4, pw * 0.20), 0, Math.PI * 2);
+        ctx.arc(tlL[0], tlL[1], haloR, 0, Math.PI * 2);
+        ctx.arc(tlR[0], tlR[1], haloR, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
-      ctx.fillStyle = 'rgb(255, 48, 40)';
-      ctx.fillRect(x1 + pw * 0.03, tlY, tw, th);
-      ctx.fillRect(x1 + pw * 0.97 - tw, tlY, tw, th);
-      if (pw > 30) {
-        ctx.fillStyle = 'rgba(255, 160, 150, 0.9)';
-        ctx.fillRect(x1 + pw * 0.05, tlY + th * 0.3, tw * 0.75, Math.max(1, th * 0.35));
-        ctx.fillRect(x1 + pw * 0.95 - tw * 0.75, tlY + th * 0.3, tw * 0.75, Math.max(1, th * 0.35));
-        // High-mount stop lamp
-        ctx.fillStyle = 'rgb(255, 65, 55)';
-        ctx.fillRect(u0 - pw * 0.10, y1 + ph * 0.03, pw * 0.20, Math.max(1.5, ph * 0.03));
+      drawPoly(ctx, [
+        P(-hw * 0.95, yBelt - 0.22, -hl - 0.02), P(-hw * 0.56, yBelt - 0.22, -hl - 0.02),
+        P(-hw * 0.56, yBelt - 0.09, -hl - 0.02), P(-hw * 0.95, yBelt - 0.09, -hl - 0.02)
+      ], 'rgb(255, 48, 40)');
+      drawPoly(ctx, [
+        P(hw * 0.56, yBelt - 0.22, -hl - 0.02), P(hw * 0.95, yBelt - 0.22, -hl - 0.02),
+        P(hw * 0.95, yBelt - 0.09, -hl - 0.02), P(hw * 0.56, yBelt - 0.09, -hl - 0.02)
+      ], 'rgb(255, 48, 40)');
+
+      // Compute tight 2D screen bounding box from 3D corners for AR bracket
+      const corners = [
+        rBL, rBR, P(-hw, yBelt, hl), P(hw, yBelt, hl),
+        P(-cabW, yRoof, cabRearZ + 0.18), P(cabW, yRoof, cabRearZ + 0.18),
+        P(-cabW, yRoof, cabFrontZ), P(cabW, yRoof, cabFrontZ)
+      ].filter(Boolean);
+      if (!corners.length) return null;
+      let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+      for (const c of corners) {
+        if (c[0] < minX) minX = c[0];
+        if (c[0] > maxX) maxX = c[0];
+        if (c[1] < minY) minY = c[1];
+        if (c[1] > maxY) maxY = c[1];
+      }
+      return { minX, minY, maxX, maxY };
+    }
+
+    function drawDisplayEgoCar(ctx, proj, sim, lastSteer, lastThr, lastBrk, wp, camX, camZ) {
+      const ox = sim.x, oz = sim.z, yaw = sim.yaw;
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      // Dynamic suspension roll & pitch
+      const rollAngle = lastSteer * 0.045;
+      const pitchShift = (lastBrk * 0.06 - lastThr * 0.03);
+      const P = (lx, ly, lz) => {
+        const dyRoll = lx * rollAngle;
+        const dyPitch = (lz / 2.0) * (-pitchShift);
+        const yAdj = Math.max(0.0, ly + dyRoll + dyPitch);
+        return proj(ox + lx * cy + lz * sy, yAdj, oz - lx * sy + lz * cy);
+      };
+
+      const hw = 0.96, hl = 1.96;
+      const yBase = 0.16, yBelt = 0.78, yRoof = 1.34;
+      const cabW = 0.74, cabRearZ = -1.05, cabFrontZ = 0.65;
+      const braking = lastBrk > 0.08;
+
+      // Soft feathered ground shadow under vehicle
+      const shCtr = P(0, 0.01, -0.05);
+      const shL = P(-hw * 1.18, 0.01, -0.05), shR = P(hw * 1.18, 0.01, -0.05);
+      if (shCtr && shL && shR) {
+        const shRx = Math.max(20, 0.5 * Math.hypot(shR[0] - shL[0], shR[1] - shL[1]));
+        const shRy = shRx * 0.34;
+        const sGrad = ctx.createRadialGradient(shCtr[0], shCtr[1], shRx * 0.25, shCtr[0], shCtr[1], shRx);
+        sGrad.addColorStop(0, 'rgba(2, 6, 12, 0.68)');
+        sGrad.addColorStop(0.65, 'rgba(2, 6, 12, 0.36)');
+        sGrad.addColorStop(1, 'rgba(2, 6, 12, 0.0)');
+        ctx.fillStyle = sGrad;
+        ctx.beginPath();
+        ctx.ellipse(shCtr[0], shCtr[1], shRx, shRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Brake light reflection on asphalt
+      if (braking || wp.hl > 0.4) {
+        const refP = P(0, 0.02, -hl - 0.55);
+        if (refP) {
+          const refGrad = ctx.createRadialGradient(refP[0], refP[1], 4, refP[0], refP[1], 72);
+          refGrad.addColorStop(0, braking ? 'rgba(239, 68, 68, 0.34)' : 'rgba(239, 68, 68, 0.14)');
+          refGrad.addColorStop(1, 'rgba(239, 68, 68, 0.0)');
+          ctx.fillStyle = refGrad;
+          ctx.beginPath(); ctx.ellipse(refP[0], refP[1], 72, 22, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // Visible side determination (due to camera lag, side becomes visible in turns!)
+      const sideDot = (camX - ox) * cy - (camZ - oz) * sy;
+      const sideSign = sideDot >= 0 ? 1 : -1;
+      const sx = sideSign * hw;
+
+      // 4 Wheels (front wheels steer with lastSteer!)
+      const wheelPhase = sim.timeS * sim.speed * 1.8;
+      for (const [wxSign, wz, isFront] of [[-1, -1.25, false], [1, -1.25, false], [-1, 1.25, true], [1, 1.25, true]]) {
+        const wSteer = isFront ? lastSteer * 0.42 : 0;
+        const ws = Math.sin(wSteer), wc = Math.cos(wSteer);
+        const wcx = wxSign * hw * 0.96;
+        const WP = (dlx, ly, dlz) => P(wcx + dlx * wc + dlz * ws, ly, wz - dlx * ws + dlz * wc);
+        if (wxSign === sideSign || !isFront) {
+          drawPoly(ctx, [
+            WP(-0.14, 0.0, -0.34), WP(0.14, 0.0, -0.34),
+            WP(0.14, 0.36, -0.34), WP(-0.14, 0.36, -0.34)
+          ], '#090d16');
+          if (wxSign === sideSign) {
+            drawPoly(ctx, [
+              WP(wxSign * 0.15, 0.0, -0.34), WP(wxSign * 0.15, 0.36, -0.34),
+              WP(wxSign * 0.15, 0.36, 0.34), WP(wxSign * 0.15, 0.0, 0.34)
+            ], '#0f172a');
+            // Rotating rim spoke accent
+            const spk = Math.sin(wheelPhase) * 0.12;
+            drawPoly(ctx, [
+              WP(wxSign * 0.16, 0.18 - 0.06, -0.14 + spk), WP(wxSign * 0.16, 0.18 + 0.06, -0.14 + spk),
+              WP(wxSign * 0.16, 0.18 + 0.06, 0.14 + spk), WP(wxSign * 0.16, 0.18 - 0.06, 0.14 + spk)
+            ], '#64748b');
+          }
+        }
+      }
+
+      // Side body flank (visible when turning with camera lag)
+      if (Math.abs(sideDot) > 0.12) {
+        drawPoly(ctx, [
+          P(sx, yBase, -hl), P(sx, yBelt, -hl),
+          P(sx, yBelt, hl), P(sx, yBase, hl)
+        ], '#0369a1');
+        drawPoly(ctx, [
+          P(sx, yBelt, cabRearZ - 0.15), P(sideSign * cabW, yRoof, cabRearZ + 0.18),
+          P(sideSign * cabW, yRoof, cabFrontZ), P(sx, yBelt, cabFrontZ + 0.30)
+        ], '#0284c7');
+        drawPoly(ctx, [
+          P(sx * 0.96, yBelt + 0.06, cabRearZ - 0.05), P(sideSign * cabW * 0.98, yRoof - 0.04, cabRearZ + 0.22),
+          P(sideSign * cabW * 0.98, yRoof - 0.04, cabFrontZ - 0.04), P(sx * 0.96, yBelt + 0.06, cabFrontZ + 0.20)
+        ], '#0f172a');
+      }
+
+      // Side wing mirrors
+      for (const mSide of [-1, 1]) {
+        drawPoly(ctx, [
+          P(mSide * hw, yBelt + 0.02, cabFrontZ + 0.15), P(mSide * (hw + 0.16), yBelt + 0.04, cabFrontZ + 0.10),
+          P(mSide * (hw + 0.16), yBelt + 0.13, cabFrontZ + 0.10), P(mSide * hw, yBelt + 0.12, cabFrontZ + 0.15)
+        ], '#0284c7');
+      }
+
+      // Hood & trunk deck
+      drawPoly(ctx, [
+        P(-hw, yBelt, cabFrontZ + 0.30), P(hw, yBelt, cabFrontZ + 0.30),
+        P(hw, yBelt - 0.08, hl), P(-hw, yBelt - 0.08, hl)
+      ], '#38bdf8');
+      drawPoly(ctx, [
+        P(-hw, yBelt, -hl), P(hw, yBelt, -hl),
+        P(hw, yBelt, cabRearZ - 0.15), P(-hw, yBelt, cabRearZ - 0.15)
+      ], '#38bdf8');
+
+      // Panoramic roof
+      drawPoly(ctx, [
+        P(-cabW, yRoof, cabRearZ + 0.18), P(cabW, yRoof, cabRearZ + 0.18),
+        P(cabW, yRoof, cabFrontZ), P(-cabW, yRoof, cabFrontZ)
+      ], '#0ea5e9');
+
+      // Autonomous Roof LiDAR / Sensor Pod
+      drawPoly(ctx, [
+        P(-0.24, yRoof, -0.30), P(0.24, yRoof, -0.30),
+        P(0.24, yRoof + 0.11, -0.30), P(-0.24, yRoof + 0.11, -0.30)
+      ], '#0f172a');
+      drawPoly(ctx, [
+        P(-0.24, yRoof + 0.11, -0.30), P(0.24, yRoof + 0.11, -0.30),
+        P(0.24, yRoof + 0.11, -0.05), P(-0.24, yRoof + 0.11, -0.05)
+      ], '#1e293b');
+      drawPoly(ctx, [
+        P(-0.16, yRoof + 0.04, -0.31), P(0.16, yRoof + 0.04, -0.31),
+        P(0.16, yRoof + 0.08, -0.31), P(-0.16, yRoof + 0.08, -0.31)
+      ], '#22d3ee');
+
+      // Sloped rear fastback windshield
+      drawPoly(ctx, [
+        P(-hw * 0.86, yBelt, cabRearZ - 0.15), P(hw * 0.86, yBelt, cabRearZ - 0.15),
+        P(cabW, yRoof, cabRearZ + 0.18), P(-cabW, yRoof, cabRearZ + 0.18)
+      ], '#38bdf8');
+      drawPoly(ctx, [
+        P(-hw * 0.72, yBelt + 0.04, cabRearZ - 0.10), P(hw * 0.72, yBelt + 0.04, cabRearZ - 0.10),
+        P(cabW * 0.84, yRoof - 0.04, cabRearZ + 0.14), P(-cabW * 0.84, yRoof - 0.04, cabRearZ + 0.14)
+      ], '#0b1322');
+      drawPoly(ctx, [
+        P(-hw * 0.44, yBelt + 0.06, cabRearZ - 0.08), P(-hw * 0.24, yBelt + 0.06, cabRearZ - 0.08),
+        P(-cabW * 0.30, yRoof - 0.06, cabRearZ + 0.12), P(-cabW * 0.56, yRoof - 0.06, cabRearZ + 0.12)
+      ], 'rgba(186, 230, 253, 0.22)');
+
+      // Rear sculpted fascia with metallic vertical gradient
+      const rTopP = P(0, yBelt, -hl), rBotP = P(0, yBase, -hl);
+      let fasciaStyle = '#0284c7';
+      if (rTopP && rBotP) {
+        const fGrad = ctx.createLinearGradient(0, rTopP[1], 0, rBotP[1]);
+        fGrad.addColorStop(0, '#38bdf8');
+        fGrad.addColorStop(0.32, '#0284c7');
+        fGrad.addColorStop(1, '#075985');
+        fasciaStyle = fGrad;
+      }
+      drawPoly(ctx, [
+        P(-hw * 0.94, yBase, -hl), P(hw * 0.94, yBase, -hl),
+        P(hw, yBelt, -hl), P(-hw, yBelt, -hl)
+      ], fasciaStyle);
+      drawPoly(ctx, [
+        P(-hw * 0.84, yBelt, -hl - 0.04), P(hw * 0.84, yBelt, -hl - 0.04),
+        P(hw * 0.84, yBelt + 0.07, -hl - 0.04), P(-hw * 0.84, yBelt + 0.07, -hl - 0.04)
+      ], '#0f172a');
+
+      // Rear diffuser + dual chrome exhausts + license plate
+      drawPoly(ctx, [
+        P(-hw * 0.72, yBase, -hl - 0.01), P(hw * 0.72, yBase, -hl - 0.01),
+        P(hw * 0.66, yBase + 0.18, -hl - 0.01), P(-hw * 0.66, yBase + 0.18, -hl - 0.01)
+      ], '#0f172a');
+      drawPoly(ctx, [
+        P(-0.56, yBase + 0.05, -hl - 0.02), P(-0.40, yBase + 0.05, -hl - 0.02),
+        P(-0.40, yBase + 0.13, -hl - 0.02), P(-0.56, yBase + 0.13, -hl - 0.02)
+      ], '#cbd5e1');
+      drawPoly(ctx, [
+        P(0.40, yBase + 0.05, -hl - 0.02), P(0.56, yBase + 0.05, -hl - 0.02),
+        P(0.56, yBase + 0.13, -hl - 0.02), P(0.40, yBase + 0.13, -hl - 0.02)
+      ], '#cbd5e1');
+      drawPoly(ctx, [
+        P(-0.22, yBase + 0.24, -hl - 0.02), P(0.22, yBase + 0.24, -hl - 0.02),
+        P(0.22, yBase + 0.37, -hl - 0.02), P(-0.22, yBase + 0.37, -hl - 0.02)
+      ], '#e2e8f0');
+
+      // Wraparound LED Taillights + Full-Width Lightbar (lit at night & flares on brake)
+      const tailLit = braking || wp.hl > 0.4;
+      const tailCol = braking ? '#ff2a2a' : (wp.hl > 0.4 ? '#ef4444' : '#991b1b');
+      drawPoly(ctx, [
+        P(-hw * 0.94, yBelt - 0.20, -hl - 0.02), P(-hw * 0.50, yBelt - 0.20, -hl - 0.02),
+        P(-hw * 0.50, yBelt - 0.08, -hl - 0.02), P(-hw * 0.94, yBelt - 0.08, -hl - 0.02)
+      ], tailCol);
+      drawPoly(ctx, [
+        P(hw * 0.50, yBelt - 0.20, -hl - 0.02), P(hw * 0.94, yBelt - 0.20, -hl - 0.02),
+        P(hw * 0.94, yBelt - 0.08, -hl - 0.02), P(hw * 0.50, yBelt - 0.08, -hl - 0.02)
+      ], tailCol);
+      drawPoly(ctx, [
+        P(-hw * 0.50, yBelt - 0.16, -hl - 0.02), P(hw * 0.50, yBelt - 0.16, -hl - 0.02),
+        P(hw * 0.50, yBelt - 0.11, -hl - 0.02), P(-hw * 0.50, yBelt - 0.11, -hl - 0.02)
+      ], braking ? '#ff6b6b' : (wp.hl > 0.4 ? 'rgba(248, 113, 113, 0.85)' : 'rgba(239, 68, 68, 0.55)'));
+      if (tailLit) {
+        const bL = P(-hw * 0.72, yBelt - 0.14, -hl - 0.03);
+        const bR = P(hw * 0.72, yBelt - 0.14, -hl - 0.03);
+        if (bL && bR) {
+          ctx.fillStyle = braking ? 'rgba(255, 42, 42, 0.30)' : 'rgba(239, 68, 68, 0.16)';
+          ctx.beginPath();
+          ctx.arc(bL[0], bL[1], braking ? 20 : 12, 0, Math.PI * 2);
+          ctx.arc(bR[0], bR[1], braking ? 20 : 12, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    function drawDisplayEgoCar(ctx, W, H, lastSteer, lastBrk, wp) {
-      const cw = W * 0.23, ch = H * 0.17;
-      const rollShift = lastSteer * 5.5;
-      const cxEgo = W * 0.5 + rollShift;
-      const ex = cxEgo - cw * 0.5, ey = H * 0.755;
-      const braking = lastBrk > 0.08;
+    function drawDisplayObstacle3D(ctx, proj, o, colFn, simTimeS, camX, camZ, u0, v0, x1, y1, pw, ph) {
+      const ox = o.x, oz = o.z, yaw = o.yaw || 0;
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      const P = (lx, ly, lz) => proj(ox + lx * cy + lz * sy, ly, oz - lx * sy + lz * cy);
 
-      // Ground contact shadow
-      ctx.fillStyle = 'rgba(2, 6, 12, 0.62)';
-      ctx.beginPath();
-      ctx.ellipse(cxEgo, ey + ch * 0.95, cw * 0.55, ch * 0.17, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle brake light reflection on asphalt
-      if (braking || wp.hl > 0.4) {
-        const refGrad = ctx.createRadialGradient(cxEgo, ey + ch * 0.96, 4, cxEgo, ey + ch * 0.96, cw * 0.62);
-        refGrad.addColorStop(0, braking ? 'rgba(239, 68, 68, 0.32)' : 'rgba(239, 68, 68, 0.14)');
-        refGrad.addColorStop(1, 'rgba(239, 68, 68, 0.0)');
-        ctx.fillStyle = refGrad;
-        ctx.fillRect(ex - cw * 0.2, ey + ch * 0.78, cw * 1.4, ch * 0.35);
+      if (o.kind === 'cone') {
+        // Rubber square base + shaded 3D cone + reflective collar
+        drawPoly(ctx, [
+          P(-0.42, 0, -0.42), P(0.42, 0, -0.42), P(0.42, 0.06, -0.42), P(-0.42, 0.06, -0.42)
+        ], colFn([24, 28, 36]));
+        ctx.fillStyle = colFn([255, 115, 0]);
+        ctx.beginPath(); ctx.moveTo(u0, y1); ctx.lineTo(x1 + pw * 0.08, v0); ctx.lineTo(x1 + pw * 0.92, v0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = colFn([205, 82, 0]);
+        ctx.beginPath(); ctx.moveTo(u0, y1); ctx.lineTo(u0 + pw * 0.06, v0); ctx.lineTo(x1 + pw * 0.92, v0); ctx.closePath(); ctx.fill();
+        if (ph > 10) {
+          ctx.fillStyle = colFn([248, 250, 252]);
+          ctx.beginPath();
+          ctx.moveTo(u0 - pw * 0.16, y1 + ph * 0.36); ctx.lineTo(u0 + pw * 0.16, y1 + ph * 0.36);
+          ctx.lineTo(u0 + pw * 0.25, y1 + ph * 0.56); ctx.lineTo(u0 - pw * 0.25, y1 + ph * 0.56);
+          ctx.closePath(); ctx.fill();
+        }
+        return null;
       }
 
-      // Wide performance rear tires
-      ctx.fillStyle = '#090d16';
-      ctx.beginPath();
-      ctx.roundRect(ex + cw * 0.04, ey + ch * 0.62, cw * 0.17, ch * 0.38, 4);
-      ctx.roundRect(ex + cw * 0.79, ey + ch * 0.62, cw * 0.17, ch * 0.38, 4);
-      ctx.fill();
-
-      // Side wing mirrors
-      ctx.fillStyle = '#0284c7';
-      ctx.beginPath();
-      ctx.roundRect(ex + cw * 0.03 + rollShift * 0.25, ey + ch * 0.22, cw * 0.09, ch * 0.10, 3);
-      ctx.roundRect(ex + cw * 0.88 + rollShift * 0.25, ey + ch * 0.22, cw * 0.09, ch * 0.10, 3);
-      ctx.fill();
-
-      // Sloped panoramic fastback greenhouse
-      const cabTopX = ex + cw * 0.22 + rollShift * 0.35;
-      const cabBotX = ex + cw * 0.10 + rollShift * 0.2;
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(cabTopX, ey);
-      ctx.lineTo(cabTopX + cw * 0.56, ey);
-      ctx.lineTo(cabBotX + cw * 0.80, ey + ch * 0.35);
-      ctx.lineTo(cabBotX, ey + ch * 0.35);
-      ctx.closePath();
-      ctx.fill();
-
-      // Autonomous roof LiDAR/sensor pod
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(cxEgo - cw * 0.13 + rollShift * 0.35, ey - ch * 0.05, cw * 0.26, ch * 0.07, 3);
-      ctx.fill();
-      ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(cxEgo - cw * 0.08 + rollShift * 0.35, ey - ch * 0.025, cw * 0.16, Math.max(1.5, ch * 0.02));
-
-      // Tinted panoramic rear glass + diagonal gloss streak
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.moveTo(cabTopX + cw * 0.04, ey + ch * 0.05);
-      ctx.lineTo(cabTopX + cw * 0.52, ey + ch * 0.05);
-      ctx.lineTo(cabBotX + cw * 0.72, ey + ch * 0.32);
-      ctx.lineTo(cabBotX + cw * 0.08, ey + ch * 0.32);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.22)';
-      ctx.beginPath();
-      ctx.moveTo(cabTopX + cw * 0.10, ey + ch * 0.06);
-      ctx.lineTo(cabTopX + cw * 0.22, ey + ch * 0.06);
-      ctx.lineTo(cabBotX + cw * 0.24, ey + ch * 0.30);
-      ctx.lineTo(cabBotX + cw * 0.14, ey + ch * 0.30);
-      ctx.closePath();
-      ctx.fill();
-
-      // Main sculpted rear body with metallic gradient
-      const bodyGrad = ctx.createLinearGradient(0, ey + ch * 0.28, 0, ey + ch * 0.84);
-      bodyGrad.addColorStop(0, '#38bdf8');
-      bodyGrad.addColorStop(0.28, '#0284c7');
-      bodyGrad.addColorStop(1, '#0c4a6e');
-      ctx.fillStyle = bodyGrad;
-      ctx.beginPath();
-      ctx.roundRect(ex, ey + ch * 0.29, cw, ch * 0.54, 11);
-      ctx.fill();
-
-      // Rear trunk lip spoiler
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(ex + cw * 0.08, ey + ch * 0.28, cw * 0.84, Math.max(3, ch * 0.05), 2);
-      ctx.fill();
-
-      // Rear diffuser + dual chrome exhaust tips
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(ex + cw * 0.14, ey + ch * 0.69, cw * 0.72, ch * 0.15, 4);
-      ctx.fill();
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillRect(ex + cw * 0.20, ey + ch * 0.73, cw * 0.08, ch * 0.06);
-      ctx.fillRect(ex + cw * 0.72, ey + ch * 0.73, cw * 0.08, ch * 0.06);
-
-      // License plate badge
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(cxEgo - cw * 0.09, ey + ch * 0.50, cw * 0.18, ch * 0.11);
-
-      // Wraparound LED taillights + full-width lightbar + brake glow
-      ctx.save();
-      if (braking) {
-        ctx.shadowColor = '#ff2a2a';
-        ctx.shadowBlur = 16;
+      if (o.kind === 'barrier') {
+        const hw = 0.96, hd = 0.24, h = 0.95;
+        // Side face if visible
+        const sideDot = (camX - ox) * cy - (camZ - oz) * sy;
+        const sx = (sideDot >= 0 ? 1 : -1) * hw;
+        drawPoly(ctx, [
+          P(sx, 0, -hd), P(sx, h, -hd), P(sx, h, hd), P(sx, 0, hd)
+        ], colFn([170, 40, 34]));
+        // Top cap
+        drawPoly(ctx, [
+          P(-hw * 0.9, h, -hd), P(hw * 0.9, h, -hd), P(hw * 0.9, h, hd), P(-hw * 0.9, h, hd)
+        ], colFn([220, 62, 52]));
+        // Front/rear main face + white chevron band
+        drawPoly(ctx, [
+          P(-hw, 0, -hd), P(hw, 0, -hd), P(hw * 0.92, h, -hd), P(-hw * 0.92, h, -hd)
+        ], colFn([225, 52, 44]));
+        drawPoly(ctx, [
+          P(-hw * 0.96, h * 0.34, -hd - 0.01), P(hw * 0.96, h * 0.34, -hd - 0.01),
+          P(hw * 0.94, h * 0.66, -hd - 0.01), P(-hw * 0.94, h * 0.66, -hd - 0.01)
+        ], colFn([244, 246, 250]));
+        return null;
       }
-      ctx.fillStyle = braking ? '#ff2a2a' : '#991b1b';
-      ctx.beginPath();
-      ctx.roundRect(ex + cw * 0.05, ey + ch * 0.39, cw * 0.22, ch * 0.11, 3);
-      ctx.roundRect(ex + cw * 0.73, ey + ch * 0.39, cw * 0.22, ch * 0.11, 3);
-      ctx.fill();
-      // Lightbar accent
-      ctx.fillStyle = braking ? '#ff6b6b' : 'rgba(239, 68, 68, 0.55)';
-      ctx.fillRect(ex + cw * 0.26, ey + ch * 0.42, cw * 0.48, Math.max(2, ch * 0.035));
-      // Center high-mount stop lamp
-      ctx.fillStyle = braking ? '#ff4d4d' : '#450a0a';
-      ctx.fillRect(cxEgo - cw * 0.11 + rollShift * 0.35, ey + ch * 0.25, cw * 0.22, Math.max(2, ch * 0.04));
-      ctx.restore();
+
+      if (o.kind === 'barrel') {
+        // Cylindrical shaded safety drum + lid + reflective band
+        const grad = ctx.createLinearGradient(x1, 0, x1 + pw, 0);
+        grad.addColorStop(0, colFn([185, 145, 12]));
+        grad.addColorStop(0.35, colFn([252, 212, 28]));
+        grad.addColorStop(0.75, colFn([225, 175, 18]));
+        grad.addColorStop(1, colFn([145, 110, 10]));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(x1, y1 + ph * 0.06, pw, ph * 0.94, Math.max(2, pw * 0.14));
+        ctx.fill();
+        ctx.fillStyle = colFn([28, 32, 40]);
+        ctx.fillRect(x1, y1 + ph * 0.44, pw, ph * 0.16);
+        ctx.fillStyle = colFn([248, 250, 252]);
+        ctx.fillRect(x1 + pw * 0.06, y1 + ph * 0.24, pw * 0.88, Math.max(1.5, ph * 0.09));
+        ctx.fillStyle = colFn([210, 165, 20]);
+        ctx.beginPath();
+        ctx.ellipse(u0, y1 + ph * 0.07, pw * 0.48, Math.max(2, ph * 0.09), 0, 0, Math.PI * 2);
+        ctx.fill();
+        return null;
+      }
+
+      if (o.kind === 'crossing_agent') {
+        // Articulated crossing agent with animated stride synced to oscillation
+        const stride = Math.sin(o.omega * simTimeS * 4.0 + o.phase) * 0.18;
+        const legW = Math.max(2, pw * 0.22), legH = ph * 0.36;
+        // Legs
+        ctx.fillStyle = colFn([30, 41, 59]);
+        ctx.fillRect(u0 - pw * 0.26, v0 - legH + stride * ph * 0.15, legW, legH);
+        ctx.fillRect(u0 + pw * 0.04, v0 - legH - stride * ph * 0.15, legW, legH);
+        // High-vis torso vest
+        ctx.fillStyle = colFn([250, 204, 21]);
+        ctx.beginPath();
+        ctx.roundRect(x1 + pw * 0.12, y1 + ph * 0.28, pw * 0.76, ph * 0.40, Math.max(2, pw * 0.12));
+        ctx.fill();
+        // Reflective cross-stripe
+        ctx.fillStyle = colFn([248, 250, 252]);
+        ctx.fillRect(x1 + pw * 0.14, y1 + ph * 0.46, pw * 0.72, Math.max(1.5, ph * 0.08));
+        // Head / safety helmet
+        ctx.fillStyle = 'rgb(255, 130, 35)';
+        ctx.beginPath();
+        ctx.arc(u0, y1 + ph * 0.16, Math.max(2.5, pw * 0.25), 0, Math.PI * 2);
+        ctx.fill();
+        return null;
+      }
+      return null;
     }
 
     function drawDisplayCockpit(ctx, W, H, lastSteer, lastBrk, sim, autoMode) {
+      // Subtle windshield sunstrip tint in Cockpit mode
+      const sunGrad = ctx.createLinearGradient(0, 0, 0, H * 0.10);
+      sunGrad.addColorStop(0, 'rgba(2, 6, 12, 0.42)');
+      sunGrad.addColorStop(1, 'rgba(2, 6, 12, 0.0)');
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(-20, 0, W + 40, H * 0.10);
+
       // Subtle windshield A-pillars at outer edges
       ctx.fillStyle = 'rgba(9, 13, 22, 0.85)';
       ctx.beginPath();
@@ -1088,20 +1416,41 @@
       ctx.fillStyle = sim.speed > 1.0 ? '#22d3ee' : '#1e293b';
       ctx.fillRect(clX + clW - 20, clY + 12, 8, 30);
 
-      // Center infotainment mini-screen
+      // Center infotainment mini-screen (live MTP trajectory + TTC indicator)
       if (W > 420) {
         const infX = W * 0.5 + 98, infY = dashY + 8, infW = 78, infH = 42;
         ctx.fillStyle = '#090d16';
         ctx.beginPath(); ctx.roundRect(infX, infY, infW, infH, 6); ctx.fill();
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+        ctx.strokeStyle = lastTtc < 1.8 ? 'rgba(239, 68, 68, 0.65)' : 'rgba(148, 163, 184, 0.28)';
         ctx.lineWidth = 1;
         ctx.stroke();
-        ctx.strokeStyle = '#10b981';
+
+        // Live mini MTP curve
+        ctx.strokeStyle = lastTtc < 1.8 ? '#ef4444' : '#22d3ee';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(infX + 16, infY + 32);
-        ctx.quadraticCurveTo(infX + 38, infY + 18, infX + 54, infY + 10);
+        ctx.moveTo(infX + infW * 0.42, infY + infH - 5);
+        if (lastOut) {
+          let bestM = 0;
+          if (lastOut.modeProbs[1] > lastOut.modeProbs[bestM]) bestM = 1;
+          if (lastOut.modeProbs[2] > lastOut.modeProbs[bestM]) bestM = 2;
+          for (let k = 0; k < 6; k++) {
+            const wx = lastOut.wpModes[bestM * 12 + k * 2];
+            const wz = lastOut.wpModes[bestM * 12 + k * 2 + 1];
+            const px = infX + infW * 0.42 + Math.max(-24, Math.min(24, wx * 2.4));
+            const py = infY + infH - 5 - Math.max(0, Math.min(30, wz * 1.1));
+            ctx.lineTo(px, py);
+          }
+        } else {
+          ctx.quadraticCurveTo(infX + 38, infY + 18, infX + 54, infY + 10);
+        }
         ctx.stroke();
+
+        // Mini TTC readout
+        ctx.fillStyle = lastTtc < 1.8 ? '#fca5a5' : (lastTtc < 3.2 ? '#fcd34d' : '#94a3b8');
+        ctx.font = '700 8px ui-monospace, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(lastTtc === Infinity ? 'TTC ∞' : `${lastTtc.toFixed(1)}s`, infX + infW - 5, infY + 12);
       }
 
       // Detailed Sport Steering Wheel
@@ -1171,15 +1520,23 @@
       const camBack = isChase ? 6.2 : (viewMode === 'cockpit' ? 0.5 : 0.0);
       const camH = isChase ? 3.05 : 1.45;
       const pitch = isChase ? 0.22 : 0.10;
-      const fx = W * 0.68, fy = fx, cx = W * 0.5, cy = H * 0.42;
+      const fovScale = isDisplay ? (1.0 - Math.min(0.075, Math.max(0, sim.speed - 7.0) * 0.0045)) : 1.0;
+      const fx = W * 0.68 * fovScale, fy = fx, cx = W * 0.5, cy = H * 0.42;
+      if (isDisplay && isChase && !paused) {
+        camDisplayYaw = wrapAngle(camDisplayYaw + wrapAngle(sim.yaw - camDisplayYaw) * 0.16);
+      } else if (isDisplay && !isChase) {
+        camDisplayYaw = sim.yaw;
+      }
+      const viewYaw = (isDisplay && isChase) ? camDisplayYaw : sim.yaw;
       const sy = Math.sin(sim.yaw), cyaw = Math.cos(sim.yaw);
+      const vsy = Math.sin(viewYaw), vcy = Math.cos(viewYaw);
       const sp = Math.sin(pitch), cp = Math.cos(pitch);
-      const camX = sim.x - sy * camBack, camZ = sim.z - cyaw * camBack;
+      const camX = sim.x - vsy * camBack, camZ = sim.z - vcy * camBack;
 
       function proj(wx, wy, wz) {
         const dx = wx - camX, dy = wy - camH, dz = wz - camZ;
-        const xc = dx * cyaw - dz * sy;
-        const zc = dx * sy + dz * cyaw;
+        const xc = dx * vcy - dz * vsy;
+        const zc = dx * vsy + dz * vcy;
         const yp = dy * cp + zc * sp;
         const zp = -dy * sp + zc * cp;
         if (zp < 0.6) return null;
@@ -1188,10 +1545,12 @@
 
       const tr = sim.tr;
       const st = sampleTrack(tr, sim.x, sim.z);
-      const halfW = tr.width * 0.5, stepM = 2.8;
-      const sStart = isChase ? -2 : 1;
+      const halfW = tr.width * 0.5;
+      const stepM = isDisplay ? 1.6 : 2.8;
+      const sStart = isChase ? (isDisplay ? -3 : -2) : 1;
+      const kMax = isDisplay ? 68 : 24;
       const samples = [];
-      for (let k = sStart; k < 24; k++) samples.push(st.along + k * stepM);
+      for (let k = sStart; k < kMax; k++) samples.push(st.along + k * stepM);
 
       function fogBlend(col, z) {
         const amb = wp.amb + (wp.hl > 0 ? wp.hl / (1.0 + 0.0045 * z * z) * 0.65 : 0);
@@ -1202,9 +1561,21 @@
         return `rgb(${r},${g},${b})`;
       }
 
+      function fillProjQuad(p0, p1, p2, p3, style) {
+        if (!p0 || !p1 || !p2 || !p3) return;
+        ctx.fillStyle = style;
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]);
+        ctx.lineTo(p1[0], p1[1]);
+        ctx.lineTo(p2[0], p2[1]);
+        ctx.lineTo(p3[0], p3[1]);
+        ctx.closePath();
+        ctx.fill();
+      }
+
       for (let k = samples.length - 1; k > 0; k--) {
         const s0 = samples[k - 1], s1 = samples[k];
-        const [l0x, l0z] = pointAtS(tr, s0, -halfW), [r0x, r0z] = pointAtS(tr, s0, halfW);
+        const [l0x, l0z, idx0] = pointAtS(tr, s0, -halfW), [r0x, r0z] = pointAtS(tr, s0, halfW);
         const [l1x, l1z] = pointAtS(tr, s1, -halfW), [r1x, r1z] = pointAtS(tr, s1, halfW);
         const p0l = proj(l0x, 0, l0z), p0r = proj(r0x, 0, r0z), p1r = proj(r1x, 0, r1z), p1l = proj(l1x, 0, l1z);
         if (!p0l || !p0r || !p1r || !p1l) continue;
@@ -1216,80 +1587,143 @@
           const shW = halfW + 1.85;
           const [sl0x, sl0z] = pointAtS(tr, s0, -shW), [sr0x, sr0z] = pointAtS(tr, s0, shW);
           const [sl1x, sl1z] = pointAtS(tr, s1, -shW), [sr1x, sr1z] = pointAtS(tr, s1, shW);
-          const ps0l = proj(sl0x, 0.03, sl0z), ps0r = proj(sr0x, 0.03, sr0z);
-          const ps1l = proj(sl1x, 0.03, sl1z), ps1r = proj(sr1x, 0.03, sr1z);
-          const swCol = (Math.floor(s0Mod / stepM) % 2 === 0) ? [84, 92, 102] : [76, 84, 94];
-          ctx.fillStyle = fogBlend(swCol, zAvg);
-          if (ps0l && ps1l) {
-            ctx.beginPath();
-            ctx.moveTo(ps0l[0], ps0l[1]); ctx.lineTo(p0l[0], p0l[1]);
-            ctx.lineTo(p1l[0], p1l[1]); ctx.lineTo(ps1l[0], ps1l[1]);
-            ctx.closePath(); ctx.fill();
-          }
-          if (ps0r && ps1r) {
-            ctx.beginPath();
-            ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(ps0r[0], ps0r[1]);
-            ctx.lineTo(ps1r[0], ps1r[1]); ctx.lineTo(p1r[0], p1r[1]);
-            ctx.closePath(); ctx.fill();
-          }
+          const ps0l = proj(sl0x, 0.06, sl0z), ps0r = proj(sr0x, 0.06, sr0z);
+          const ps1l = proj(sl1x, 0.06, sl1z), ps1r = proj(sr1x, 0.06, sr1z);
+          const swCol = (Math.floor(s0Mod / 4.0) % 2 === 0) ? [82, 90, 100] : [76, 84, 94];
+          const swStyle = fogBlend(swCol, zAvg);
+          fillProjQuad(ps0l, p0l, p1l, ps1l, swStyle);
+          fillProjQuad(p0r, ps0r, ps1r, p1r, swStyle);
         }
 
-        let roadRGB = wp.road;
-        if (isDisplay && Math.floor(s0Mod / stepM) % 2 === 1) {
-          roadRGB = [
-            Math.max(0, wp.road[0] - 5),
-            Math.max(0, wp.road[1] - 5),
-            Math.max(0, wp.road[2] - 4),
-          ];
-        }
+        const roadRGB = wp.road;
         ctx.fillStyle = applyPostFX ? fogBlend(roadRGB, zAvg) : rgbStr(roadRGB);
         ctx.beginPath();
         ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p0r[0], p0r[1]);
         ctx.lineTo(p1r[0], p1r[1]); ctx.lineTo(p1l[0], p1l[1]);
         ctx.closePath(); ctx.fill();
 
-        // Display-only subtle asphalt tire-wear tracks in both lanes
-        if (isDisplay && zAvg < 42) {
-          const wearCol = fogBlend(shadeRGB(roadRGB, 0.86), zAvg);
-          ctx.fillStyle = wearCol;
-          for (const laneOff of [-halfW * 0.52, halfW * 0.52]) {
-            const [w0lx, w0lz] = pointAtS(tr, s0, laneOff - 0.55), [w0rx, w0rz] = pointAtS(tr, s0, laneOff + 0.55);
-            const [w1lx, w1lz] = pointAtS(tr, s1, laneOff - 0.55), [w1rx, w1rz] = pointAtS(tr, s1, laneOff + 0.55);
-            const pw0l = proj(w0lx, 0.005, w0lz), pw0r = proj(w0rx, 0.005, w0rz);
-            const pw1l = proj(w1lx, 0.005, w1lz), pw1r = proj(w1rx, 0.005, w1rz);
-            if (pw0l && pw0r && pw1r && pw1l) {
-              ctx.beginPath();
-              ctx.moveTo(pw0l[0], pw0l[1]); ctx.lineTo(pw0r[0], pw0r[1]);
-              ctx.lineTo(pw1r[0], pw1r[1]); ctx.lineTo(pw1l[0], pw1l[1]);
-              ctx.closePath(); ctx.fill();
+        if (isDisplay) {
+          // Subtle asphalt tire-wear tracks in both traffic lanes
+          if (zAvg < 62) {
+            const wearCol = fogBlend(shadeRGB(roadRGB, 0.87), zAvg);
+            for (const laneOff of [-halfW * 0.45, halfW * 0.45]) {
+              const [w0lx, w0lz] = pointAtS(tr, s0, laneOff - 0.55), [w0rx, w0rz] = pointAtS(tr, s0, laneOff + 0.55);
+              const [w1lx, w1lz] = pointAtS(tr, s1, laneOff - 0.55), [w1rx, w1rz] = pointAtS(tr, s1, laneOff + 0.55);
+              fillProjQuad(
+                proj(w0lx, 0.005, w0lz), proj(w0rx, 0.005, w0rz),
+                proj(w1rx, 0.005, w1rz), proj(w1lx, 0.005, w1lz),
+                wearCol
+              );
             }
           }
-        }
 
-        const curbRGB = (Math.floor(s0Mod / 4.0) % 2 === 0) ? [220, 65, 55] : [235, 235, 235];
-        ctx.strokeStyle = applyPostFX ? fogBlend(curbRGB, zAvg) : rgbStr(curbRGB);
-        ctx.lineWidth = isDisplay ? Math.max(2, W / 56) : Math.max(1, W / 64);
-        ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.stroke();
+          // 3D Raised Curbs (top face + inner bevel)
+          const curbRGB = (Math.floor(s0Mod / 4.0) % 2 === 0) ? [225, 62, 54] : [238, 240, 244];
+          const curbTopCol = applyPostFX ? fogBlend(curbRGB, zAvg) : rgbStr(curbRGB);
+          const curbSideCol = applyPostFX ? fogBlend(shadeRGB(curbRGB, 0.58), zAvg) : rgbStr(shadeRGB(curbRGB, 0.58));
+          const cOut = halfW + 0.42;
+          const [cl0x, cl0z] = pointAtS(tr, s0, -cOut), [cr0x, cr0z] = pointAtS(tr, s0, cOut);
+          const [cl1x, cl1z] = pointAtS(tr, s1, -cOut), [cr1x, cr1z] = pointAtS(tr, s1, cOut);
+          const p0li = proj(l0x, 0.07, l0z), p1li = proj(l1x, 0.07, l1z);
+          const p0ri = proj(r0x, 0.07, r0z), p1ri = proj(r1x, 0.07, r1z);
+          const p0lo = proj(cl0x, 0.09, cl0z), p1lo = proj(cl1x, 0.09, cl1z);
+          const p0ro = proj(cr0x, 0.09, cr0z), p1ro = proj(cr1x, 0.09, cr1z);
+          fillProjQuad(p0l, p0li, p1li, p1l, curbSideCol);
+          fillProjQuad(p0lo, p0li, p1li, p1lo, curbTopCol);
+          fillProjQuad(p0ri, p0r, p1r, p1ri, curbSideCol);
+          fillProjQuad(p0ri, p0ro, p1ro, p1ri, curbTopCol);
 
-        if (Math.floor(s0Mod / 5.0) % 2 === 0) {
-          const [c0x, c0z] = pointAtS(tr, s0, 0), [c1x, c1z] = pointAtS(tr, s1, 0);
-          const pc0 = proj(c0x, 0.02, c0z), pc1 = proj(c1x, 0.02, c1z);
-          if (pc0 && pc1) {
-            ctx.strokeStyle = applyPostFX ? fogBlend([210, 230, 230], zAvg) : 'rgb(210,230,230)';
-            ctx.lineWidth = Math.max(1, W / 96);
-            ctx.beginPath(); ctx.moveTo(pc0[0], pc0[1]); ctx.lineTo(pc1[0], pc1[1]); ctx.stroke();
+          // Perspective-correct Solid Edge Lines at physical offroad boundary (±4.65m)
+          if (zAvg < 95) {
+            const edgeCol = fogBlend([228, 234, 240], zAvg);
+            for (const eLat of [-4.65, 4.65]) {
+              const [e0lx, e0lz] = pointAtS(tr, s0, eLat - 0.07), [e0rx, e0rz] = pointAtS(tr, s0, eLat + 0.07);
+              const [e1lx, e1lz] = pointAtS(tr, s1, eLat - 0.07), [e1rx, e1rz] = pointAtS(tr, s1, eLat + 0.07);
+              fillProjQuad(
+                proj(e0lx, 0.01, e0lz), proj(e0rx, 0.01, e0rz),
+                proj(e1rx, 0.01, e1rz), proj(e1lx, 0.01, e1lz),
+                edgeCol
+              );
+            }
+          }
+
+          // Start / Finish Checkered Line near s = 0
+          if (s0Mod < 1.5 && zAvg < 80) {
+            const nChecks = 10;
+            const segW = (halfW * 2) / nChecks;
+            for (let c = 0; c < nChecks; c++) {
+              const latA = -halfW + c * segW, latB = latA + segW;
+              const isWhite = (c % 2 === 0);
+              const chkCol = fogBlend(isWhite ? [242, 245, 250] : [20, 24, 32], zAvg);
+              const [q0lx, q0lz] = pointAtS(tr, s0, latA), [q0rx, q0rz] = pointAtS(tr, s0, latB);
+              const [q1lx, q1lz] = pointAtS(tr, s1, latA), [q1rx, q1rz] = pointAtS(tr, s1, latB);
+              fillProjQuad(
+                proj(q0lx, 0.014, q0lz), proj(q0rx, 0.014, q0rz),
+                proj(q1rx, 0.014, q1rz), proj(q1lx, 0.014, q1lz),
+                chkCol
+              );
+            }
+          }
+
+          // Crossing-agent hazard crosswalk stripes
+          if (zAvg < 65) {
+            for (const ca of tr.dynAgents) {
+              if (ca.kind !== 'crossing_agent') continue;
+              const dCross = Math.abs(((s0Mod - ca.s0 + tr.totalLen * 0.5) % tr.totalLen + tr.totalLen) % tr.totalLen - tr.totalLen * 0.5);
+              if (dCross < 1.2) {
+                const zCol = fogBlend([245, 200, 45], zAvg);
+                for (let zLat = -3.4; zLat <= 3.0; zLat += 1.25) {
+                  const [z0lx, z0lz] = pointAtS(tr, s0, zLat), [z0rx, z0rz] = pointAtS(tr, s0, zLat + 0.55);
+                  const [z1lx, z1lz] = pointAtS(tr, s1, zLat), [z1rx, z1rz] = pointAtS(tr, s1, zLat + 0.55);
+                  fillProjQuad(
+                    proj(z0lx, 0.012, z0lz), proj(z0rx, 0.012, z0rz),
+                    proj(z1rx, 0.012, z1rz), proj(z1lx, 0.012, z1lz),
+                    zCol
+                  );
+                }
+                break;
+              }
+            }
+          }
+
+          // Perspective-correct Proving-Ground Center Reference Line (dashed, matches ego 0.0m centerline target)
+          if (zAvg < 95 && (s0Mod % 6.0) < 3.0) {
+            const ctrCol = fogBlend([215, 228, 238], zAvg);
+            const [c0lx, c0lz] = pointAtS(tr, s0, -0.075), [c0rx, c0rz] = pointAtS(tr, s0, 0.075);
+            const [c1lx, c1lz] = pointAtS(tr, s1, -0.075), [c1rx, c1rz] = pointAtS(tr, s1, 0.075);
+            fillProjQuad(
+              proj(c0lx, 0.012, c0lz), proj(c0rx, 0.012, c0rz),
+              proj(c1rx, 0.012, c1rz), proj(c1lx, 0.012, c1lz),
+              ctrCol
+            );
+          }
+        } else {
+          // Exact 96x54 neural sensor curbs & center line
+          const curbRGB = (Math.floor(s0Mod / 4.0) % 2 === 0) ? [220, 65, 55] : [235, 235, 235];
+          ctx.strokeStyle = applyPostFX ? fogBlend(curbRGB, zAvg) : rgbStr(curbRGB);
+          ctx.lineWidth = Math.max(1, W / 64);
+          ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.stroke();
+
+          if (Math.floor(s0Mod / 5.0) % 2 === 0) {
+            const [c0x, c0z] = pointAtS(tr, s0, 0), [c1x, c1z] = pointAtS(tr, s1, 0);
+            const pc0 = proj(c0x, 0.02, c0z), pc1 = proj(c1x, 0.02, c1z);
+            if (pc0 && pc1) {
+              ctx.strokeStyle = applyPostFX ? fogBlend([210, 230, 230], zAvg) : 'rgb(210,230,230)';
+              ctx.lineWidth = Math.max(1, W / 96);
+              ctx.beginPath(); ctx.moveTo(pc0[0], pc0[1]); ctx.lineTo(pc1[0], pc1[1]); ctx.stroke();
+            }
           }
         }
 
         // Display-only roadside details: reflector posts, streetlights & trees
         if (isDisplay) {
           const segIdx = Math.floor(s0Mod / stepM);
-          if (segIdx % 4 === 0) {
+          if (segIdx % 8 === 0) {
             for (const side of [-1, 1]) {
               const [px, pz] = pointAtS(tr, s0, side * (halfW + 1.15));
               const pb = proj(px, 0, pz), pt = proj(px, 0.95, pz);
-              if (pb && pt && pb[2] < 55) {
+              if (pb && pt && pb[2] < 75) {
                 const postH = Math.max(2, pb[1] - pt[1]);
                 const postW = Math.max(1.5, fx * 0.14 / pb[2]);
                 ctx.fillStyle = fogBlend([148, 163, 184], pb[2]);
@@ -1301,12 +1735,12 @@
           }
 
           // Streetlight poles every ~17m
-          if (segIdx % 6 === 0) {
+          if (segIdx % 12 === 0) {
             for (const side of [-1, 1]) {
               const [lx, lz] = pointAtS(tr, s0, side * (halfW + 1.75));
               const [ax, az] = pointAtS(tr, s0, side * (halfW + 0.55));
               const pb = proj(lx, 0, lz), pt = proj(lx, 4.6, lz), pa = proj(ax, 4.45, az);
-              if (pb && pt && pa && pb[2] < 58) {
+              if (pb && pt && pa && pb[2] < 85) {
                 const poleW = Math.max(1.5, fx * 0.11 / pb[2]);
                 ctx.strokeStyle = fogBlend([100, 116, 139], pb[2]);
                 ctx.lineWidth = poleW;
@@ -1319,24 +1753,33 @@
                 const lampR = Math.max(2, fx * 0.20 / pa[2]);
                 if (wp.hl > 0.2) {
                   const glowR = lampR * 5.2;
-                  const lGlow = ctx.createRadialGradient(pa[0], pa[1], 1, pa[0], pa[1], glowR);
-                  lGlow.addColorStop(0, 'rgba(253, 224, 140, 0.65)');
-                  lGlow.addColorStop(1, 'rgba(253, 224, 140, 0.0)');
-                  ctx.fillStyle = lGlow;
-                  ctx.beginPath(); ctx.arc(pa[0], pa[1], glowR, 0, Math.PI * 2); ctx.fill();
+                  ctx.drawImage(lampGlowCvs, pa[0] - glowR, pa[1] - glowR, glowR * 2, glowR * 2);
                 }
                 ctx.fillStyle = wp.hl > 0.2 ? '#fef08a' : fogBlend([203, 213, 225], pa[2]);
                 ctx.beginPath(); ctx.arc(pa[0], pa[1], lampR, 0, Math.PI * 2); ctx.fill();
+
+                // Warm ground light pool under streetlight at night
+                if (wp.hl > 0.4 && pa[2] < 65) {
+                  const pg = proj(ax, 0.02, az);
+                  if (pg) {
+                    const poolRx = Math.max(8, fx * 2.4 / pg[2]);
+                    const poolRy = Math.max(3, poolRx * 0.34);
+                    ctx.fillStyle = 'rgba(253, 224, 140, 0.13)';
+                    ctx.beginPath();
+                    ctx.ellipse(pg[0], pg[1], poolRx, poolRy, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                }
               }
             }
           }
 
           // Stylized roadside trees alternating sides
-          if (segIdx % 5 === 2) {
-            const side = (segIdx % 10 === 2) ? -1 : 1;
+          if (segIdx % 10 === 4) {
+            const side = (segIdx % 20 === 4) ? -1 : 1;
             const [tx, tz] = pointAtS(tr, s0, side * (halfW + 3.4));
             const tb = proj(tx, 0, tz), tt = proj(tx, 3.8, tz);
-            if (tb && tt && tb[2] < 58) {
+            if (tb && tt && tb[2] < 85) {
               const treeH = Math.max(6, tb[1] - tt[1]);
               const trunkW = Math.max(2, fx * 0.22 / tb[2]);
               ctx.fillStyle = fogBlend([74, 52, 36], tb[2]);
@@ -1351,12 +1794,134 @@
         }
       }
 
-      // Display-only AR MTP Waypoints on the Road Surface
+      // Night Headlight Beams on Road Surface (drawn BEFORE cars & AR so beams sit under vehicles)
+      if (applyPostFX && wp.hl > 0.4 && isDisplay) {
+        ctx.save();
+        for (const a of tr.dynAgents) {
+          if (a.kind !== 'traffic_car') continue;
+          const asy = Math.sin(a.yaw), acy = Math.cos(a.yaw);
+          const pN = proj(a.x + 1.9 * asy, 0.03, a.z + 1.9 * acy);
+          const pFL = proj(a.x - 1.7 * acy + 14.0 * asy, 0.03, a.z + 1.7 * asy + 14.0 * acy);
+          const pFR = proj(a.x + 1.7 * acy + 14.0 * asy, 0.03, a.z - 1.7 * asy + 14.0 * acy);
+          if (pN && pFL && pFR && pN[2] < 65) {
+            const tGrad = ctx.createLinearGradient(pN[0], pN[1], 0.5 * (pFL[0] + pFR[0]), pFL[1]);
+            tGrad.addColorStop(0, 'rgba(255, 248, 220, 0.22)');
+            tGrad.addColorStop(1, 'rgba(255, 248, 220, 0.0)');
+            ctx.fillStyle = tGrad;
+            ctx.beginPath();
+            ctx.moveTo(pN[0], pN[1]); ctx.lineTo(pFL[0], pFL[1]); ctx.lineTo(pFR[0], pFR[1]);
+            ctx.closePath(); ctx.fill();
+          }
+        }
+        const steerSweep = lastSteer * 1.9;
+        const beamOriginZ = isChase ? 1.96 : 1.5;
+        for (const side of [-0.72, 0.72]) {
+          const pNear = proj(sim.x + side * cyaw + beamOriginZ * sy, 0.04, sim.z - side * sy + beamOriginZ * cyaw);
+          const pFarL = proj(sim.x + (side - 2.4 + steerSweep) * cyaw + 32 * sy, 0.04, sim.z - (side - 2.4 + steerSweep) * sy + 32 * cyaw);
+          const pFarR = proj(sim.x + (side + 2.4 + steerSweep) * cyaw + 32 * sy, 0.04, sim.z - (side + 2.4 + steerSweep) * sy + 32 * cyaw);
+          if (pNear && pFarL && pFarR) {
+            const bGrad = ctx.createLinearGradient(pNear[0], pNear[1], 0.5 * (pFarL[0] + pFarR[0]), pFarL[1]);
+            bGrad.addColorStop(0, 'rgba(255, 250, 225, 0.34)');
+            bGrad.addColorStop(0.55, 'rgba(255, 248, 220, 0.13)');
+            bGrad.addColorStop(1, 'rgba(255, 248, 220, 0.0)');
+            ctx.fillStyle = bGrad;
+            ctx.beginPath();
+            ctx.moveTo(pNear[0], pNear[1]);
+            ctx.lineTo(pFarL[0], pFarL[1]);
+            ctx.lineTo(pFarR[0], pFarR[1]);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Display-only AR Neural BEV Projection + Physical Steer Arc + MTP Waypoints
       if (isDisplay && arOverlay && !blindfold && lastOut) {
+        // 1. Project live 24x24 Neural BEV occupancy & future motion cells onto road
+        const cellW = 1.0, cellD = 1.5;
+        for (let r = 0; r < 24; r++) {
+          const z0 = (23 - r) * cellD + 0.12;
+          const z1 = z0 + cellD - 0.24;
+          if (z1 < 2.2 || z0 > 34.0) continue;
+          for (let c = 0; c < 24; c++) {
+            const idx = r * 24 + c;
+            const pStat = lastOut.bevProbs[576 + idx];
+            const pDyn = lastOut.bevProbs[1152 + idx];
+            const pF0 = lastOut.bevProbs[1728 + idx];
+            const pF1 = lastOut.bevProbs[2304 + idx];
+            let cellCol = null, borderCol = null;
+            if (pDyn > 0.44) {
+              cellCol = `rgba(239, 68, 68, ${Math.min(0.32, pDyn * 0.34).toFixed(2)})`;
+              borderCol = 'rgba(248, 113, 113, 0.55)';
+            } else if (pStat > 0.44) {
+              cellCol = `rgba(245, 158, 11, ${Math.min(0.26, pStat * 0.28).toFixed(2)})`;
+              borderCol = 'rgba(251, 191, 36, 0.48)';
+            } else if (pF0 > 0.40) {
+              cellCol = `rgba(56, 189, 248, ${Math.min(0.22, pF0 * 0.24).toFixed(2)})`;
+              borderCol = 'rgba(56, 189, 248, 0.42)';
+            } else if (pF1 > 0.40) {
+              cellCol = `rgba(250, 204, 21, ${Math.min(0.18, pF1 * 0.20).toFixed(2)})`;
+              borderCol = 'rgba(250, 204, 21, 0.36)';
+            }
+            if (!cellCol) continue;
+            const x0 = c * cellW - 12.0 + 0.10, x1 = x0 + cellW - 0.20;
+            const q0 = proj(sim.x + x0 * cyaw + z0 * sy, 0.025, sim.z - x0 * sy + z0 * cyaw);
+            const q1 = proj(sim.x + x1 * cyaw + z0 * sy, 0.025, sim.z - x1 * sy + z0 * cyaw);
+            const q2 = proj(sim.x + x1 * cyaw + z1 * sy, 0.025, sim.z - x1 * sy + z1 * cyaw);
+            const q3 = proj(sim.x + x0 * cyaw + z1 * sy, 0.025, sim.z - x0 * sy + z1 * cyaw);
+            drawPoly(ctx, [q0, q1, q2, q3], cellCol, borderCol, 1);
+          }
+        }
+
+        // 2. Physical bicycle-kinematics steering arc comparison
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        let px = sim.x, pz = sim.z, pyaw = sim.yaw;
+        const vArc = Math.max(4.0, sim.speed);
+        const yrArc = (vArc / 2.6) * Math.tan(0.52 * Math.max(-1, Math.min(1, lastSteer)));
+        let arcStarted = false;
+        const arcMinStep = isChase ? 1 : 0;
+        for (let step = 0; step <= 6; step++) {
+          if (step >= arcMinStep) {
+            const pArc = proj(px, 0.04, pz);
+            if (pArc) {
+              if (!arcStarted) { ctx.moveTo(pArc[0], pArc[1]); arcStarted = true; }
+              else ctx.lineTo(pArc[0], pArc[1]);
+            }
+          }
+          const my = pyaw + 0.5 * yrArc * 0.20;
+          pyaw = wrapAngle(pyaw + yrArc * 0.20);
+          px += Math.sin(my) * vArc * 0.20;
+          pz += Math.cos(my) * vArc * 0.20;
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 2b. Dynamic TTC Braking Safety Corridor when hazard is close
+        if (lastTtc < 2.8) {
+          const zStart = isChase ? 2.0 : 1.0;
+          const zEnd = Math.min(22.0, Math.max(4.5, sim.speed * Math.min(2.2, lastTtc)));
+          const isCrit = lastTtc < 1.8;
+          const brkFill = isCrit ? 'rgba(239, 68, 68, 0.26)' : 'rgba(245, 158, 11, 0.20)';
+          const brkEdge = isCrit ? 'rgba(248, 113, 113, 0.72)' : 'rgba(251, 191, 36, 0.58)';
+          drawPoly(ctx, [
+            proj(sim.x - 0.85 * cyaw + zStart * sy, 0.03, sim.z + 0.85 * sy + zStart * cyaw),
+            proj(sim.x + 0.85 * cyaw + zStart * sy, 0.03, sim.z - 0.85 * sy + zStart * cyaw),
+            proj(sim.x + 0.85 * cyaw + zEnd * sy, 0.03, sim.z - 0.85 * sy + zEnd * cyaw),
+            proj(sim.x - 0.85 * cyaw + zEnd * sy, 0.03, sim.z + 0.85 * sy + zEnd * cyaw)
+          ], brkFill, brkEdge, 1.5);
+        }
+
+        // 3. MTP Multi-Modal Predicted Waypoints (emerge ahead of front bumper in Chase)
         let bestM = 0;
         if (lastOut.modeProbs[1] > lastOut.modeProbs[bestM]) bestM = 1;
         if (lastOut.modeProbs[2] > lastOut.modeProbs[bestM]) bestM = 2;
 
+        const wpStartZ = isChase ? 1.98 : 0.0;
         for (let m = 0; m < 3; m++) {
           const isWin = (m === bestM);
           if (!isWin) {
@@ -1368,17 +1933,16 @@
             ctx.save();
             ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
             ctx.lineWidth = 3.5;
-            ctx.shadowColor = '#10b981';
-            ctx.shadowBlur = 12;
           }
           ctx.beginPath();
-          const pStart = proj(sim.x, 0.05, sim.z);
+          const pStart = proj(sim.x + wpStartZ * sy, 0.05, sim.z + wpStartZ * cyaw);
           let started = false;
           if (pStart) { ctx.moveTo(pStart[0], pStart[1]); started = true; }
           const pts2d = [];
           for (let k = 0; k < 6; k++) {
             const wx = lastOut.wpModes[m * 12 + k * 2];
             const wz = lastOut.wpModes[m * 12 + k * 2 + 1];
+            if (isChase && wz < 1.95) continue;
             const worldX = sim.x + wx * cyaw + wz * sy;
             const worldZ = sim.z - wx * sy + wz * cyaw;
             const p = proj(worldX, 0.06, worldZ);
@@ -1390,7 +1954,6 @@
           }
           ctx.stroke();
           if (isWin) {
-            ctx.shadowBlur = 0;
             for (let i = 0; i < pts2d.length; i++) {
               const [ux, vy, zp] = pts2d[i];
               const rad = Math.max(2.5, Math.min(6.5, 90 / zp));
@@ -1405,9 +1968,10 @@
 
       // Draw Obstacles (far to near)
       const drawList = [];
+      const obsMaxZ = isDisplay ? 90.0 : 60.0;
       for (const o of tr.staticObs.concat(tr.dynAgents)) {
         const pb = proj(o.x, 0, o.z);
-        if (pb && pb[2] <= 60.0) drawList.push([pb[2], o, pb]);
+        if (pb && pb[2] <= obsMaxZ) drawList.push([pb[2], o, pb]);
       }
       drawList.sort((a, b) => b[0] - a[0]);
       for (const [zd, o, pb] of drawList) {
@@ -1419,33 +1983,18 @@
         const ph = Math.max(2, v0 - pt[1]), pw = Math.max(2, fx * wM / zd);
         const x1 = u0 - pw * 0.5, y1 = v0 - ph;
         const colFn = c => applyPostFX ? fogBlend(c, zd) : rgbStr(c);
+        let box3d = null;
 
-        if (isDisplay) {
+        if (isDisplay && o.kind !== 'traffic_car') {
           ctx.fillStyle = 'rgba(2, 6, 12, 0.42)';
           ctx.beginPath();
           ctx.ellipse(u0, v0 + 1, pw * 0.55, Math.max(2, ph * 0.12), 0, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        if (o.kind === 'cone') {
-          ctx.fillStyle = colFn([255, 115, 0]);
-          ctx.beginPath(); ctx.moveTo(u0, y1); ctx.lineTo(x1, v0); ctx.lineTo(x1 + pw, v0); ctx.closePath(); ctx.fill();
-          if (isDisplay && ph > 12) {
-            ctx.fillStyle = colFn([248, 250, 252]);
-            ctx.beginPath();
-            ctx.moveTo(u0 - pw * 0.18, y1 + ph * 0.38); ctx.lineTo(u0 + pw * 0.18, y1 + ph * 0.38);
-            ctx.lineTo(u0 + pw * 0.28, y1 + ph * 0.56); ctx.lineTo(u0 - pw * 0.28, y1 + ph * 0.56);
-            ctx.closePath(); ctx.fill();
-          }
-        } else if (o.kind === 'barrier') {
-          ctx.fillStyle = colFn([235, 55, 45]); ctx.fillRect(x1, y1, pw, ph);
-          ctx.fillStyle = colFn([240, 240, 240]); ctx.fillRect(x1, y1 + ph / 3, pw, ph / 3);
-        } else if (o.kind === 'barrel') {
-          ctx.fillStyle = colFn([245, 200, 20]); ctx.fillRect(x1, y1, pw, ph);
-          ctx.fillStyle = colFn([35, 30, 30]); ctx.fillRect(x1, y1 + ph / 2, pw, ph / 6);
-        } else if (o.kind === 'traffic_car') {
+        if (o.kind === 'traffic_car') {
           if (isDisplay) {
-            drawDisplayTrafficCar(ctx, u0, v0, x1, y1, pw, ph, o, colFn, wp, zd);
+            box3d = drawDisplayTrafficCar(ctx, proj, o, colFn, wp, zd, camX, camZ, sim.yaw);
           } else {
             const cabY = y1 + ph * 0.40;
             ctx.fillStyle = colFn(o.col);
@@ -1458,6 +2007,17 @@
             ctx.fillRect(x1 + 1, cabY + ph * 0.10, tw, th);
             ctx.fillRect(x1 + pw - 1 - tw, cabY + ph * 0.10, tw, th);
           }
+        } else if (isDisplay) {
+          drawDisplayObstacle3D(ctx, proj, o, colFn, sim.timeS, camX, camZ, u0, v0, x1, y1, pw, ph);
+        } else if (o.kind === 'cone') {
+          ctx.fillStyle = colFn([255, 115, 0]);
+          ctx.beginPath(); ctx.moveTo(u0, y1); ctx.lineTo(x1, v0); ctx.lineTo(x1 + pw, v0); ctx.closePath(); ctx.fill();
+        } else if (o.kind === 'barrier') {
+          ctx.fillStyle = colFn([235, 55, 45]); ctx.fillRect(x1, y1, pw, ph);
+          ctx.fillStyle = colFn([240, 240, 240]); ctx.fillRect(x1, y1 + ph / 3, pw, ph / 3);
+        } else if (o.kind === 'barrel') {
+          ctx.fillStyle = colFn([245, 200, 20]); ctx.fillRect(x1, y1, pw, ph);
+          ctx.fillStyle = colFn([35, 30, 30]); ctx.fillRect(x1, y1 + ph / 2, pw, ph / 6);
         } else if (o.kind === 'crossing_agent') {
           ctx.fillStyle = colFn([255, 215, 20]); ctx.fillRect(x1, y1 + ph * 0.25, pw, ph * 0.75);
           ctx.fillStyle = colFn([35, 30, 30]); ctx.fillRect(x1, y1 + ph * 0.50, pw, ph * 0.18);
@@ -1480,8 +2040,12 @@
             }
             const boxCol = ttc < 1.8 ? '#ef4444' : (ttc < 3.2 ? '#f59e0b' : '#22d3ee');
             const pad = 4;
-            const bx1 = x1 - pad, by1 = y1 - pad, bx2 = x1 + pw + pad, by2 = v0 + pad;
-            const cl = Math.max(5, Math.min(12, pw * 0.22));
+            const bx1 = (box3d ? box3d.minX : x1) - pad;
+            const by1 = (box3d ? box3d.minY : y1) - pad;
+            const bx2 = (box3d ? box3d.maxX : x1 + pw) + pad;
+            const by2 = (box3d ? box3d.maxY : v0) + pad;
+            const boxW = bx2 - bx1;
+            const cl = Math.max(5, Math.min(12, boxW * 0.22));
             ctx.strokeStyle = boxCol;
             ctx.lineWidth = 1.8;
             ctx.beginPath();
@@ -1495,11 +2059,12 @@
               const lbl = ttc < 9.9 ? `${egoZc.toFixed(1)}m · ${ttc.toFixed(1)}s` : `${egoZc.toFixed(1)}m`;
               ctx.font = '700 10px ui-monospace, monospace';
               const tw = ctx.measureText(lbl).width + 8;
+              const cxBox = 0.5 * (bx1 + bx2);
               ctx.fillStyle = 'rgba(5, 8, 15, 0.82)';
-              ctx.fillRect(u0 - tw * 0.5, by1 - 16, tw, 13);
+              ctx.fillRect(cxBox - tw * 0.5, by1 - 16, tw, 13);
               ctx.fillStyle = boxCol;
               ctx.textAlign = 'center';
-              ctx.fillText(lbl, u0, by1 - 6);
+              ctx.fillText(lbl, cxBox, by1 - 6);
             }
           }
         }
@@ -1508,7 +2073,7 @@
       // Ego Car in Chase Mode OR Steering Wheel in Cockpit Mode
       if (isChase && applyPostFX) {
         if (isDisplay) {
-          drawDisplayEgoCar(ctx, W, H, lastSteer, lastBrk, wp);
+          drawDisplayEgoCar(ctx, proj, sim, lastSteer, lastThr, lastBrk, wp, camX, camZ);
         } else {
           const cw = W * 0.22, ch = H * 0.16;
           const ex = W * 0.5 - cw * 0.5, ey = H * 0.76;
@@ -1535,38 +2100,34 @@
           ctx.beginPath(); ctx.moveTo(-48, 0); ctx.lineTo(48, 0); ctx.moveTo(0, 0); ctx.lineTo(0, 48); ctx.stroke();
           ctx.restore();
         }
+      } else if (viewMode === 'hood' && applyPostFX && isDisplay) {
+        // Low-profile sculpted hood edge in display Hood Cam (never affects 96x54 sensor)
+        const hoodY = H * 0.925;
+        const hGrad = ctx.createLinearGradient(0, hoodY, 0, H + 10);
+        hGrad.addColorStop(0, '#38bdf8');
+        hGrad.addColorStop(0.28, '#0284c7');
+        hGrad.addColorStop(1, '#075985');
+        ctx.fillStyle = hGrad;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.08, H + 10);
+        ctx.quadraticCurveTo(W * 0.28, hoodY, W * 0.5, hoodY - 4);
+        ctx.quadraticCurveTo(W * 0.72, hoodY, W * 0.92, H + 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.5, hoodY - 3);
+        ctx.lineTo(W * 0.5, H + 8);
+        ctx.stroke();
       }
 
-      // Night Headlight Glow & Dual Beams on Main Display
-      if (applyPostFX && wp.hl > 0.4) {
-        if (isDisplay) {
-          ctx.save();
-          const steerSweep = lastSteer * 1.6;
-          for (const side of [-0.75, 0.75]) {
-            const pNear = proj(sim.x + side * cyaw + 1.8 * sy, 0.04, sim.z - side * sy + 1.8 * cyaw);
-            const pFarL = proj(sim.x + (side - 2.3 + steerSweep) * cyaw + 30 * sy, 0.04, sim.z - (side - 2.3 + steerSweep) * sy + 30 * cyaw);
-            const pFarR = proj(sim.x + (side + 2.3 + steerSweep) * cyaw + 30 * sy, 0.04, sim.z - (side + 2.3 + steerSweep) * sy + 30 * cyaw);
-            if (pNear && pFarL && pFarR) {
-              const bGrad = ctx.createLinearGradient(pNear[0], pNear[1], 0.5 * (pFarL[0] + pFarR[0]), pFarL[1]);
-              bGrad.addColorStop(0, 'rgba(255, 250, 225, 0.30)');
-              bGrad.addColorStop(0.55, 'rgba(255, 248, 220, 0.12)');
-              bGrad.addColorStop(1, 'rgba(255, 248, 220, 0.0)');
-              ctx.fillStyle = bGrad;
-              ctx.beginPath();
-              ctx.moveTo(pNear[0], pNear[1]);
-              ctx.lineTo(pFarL[0], pFarL[1]);
-              ctx.lineTo(pFarR[0], pFarR[1]);
-              ctx.closePath();
-              ctx.fill();
-            }
-          }
-          ctx.restore();
-        } else {
-          const grad = ctx.createRadialGradient(W * 0.5, H * 0.72, 10, W * 0.5, H * 0.62, W * 0.42);
-          grad.addColorStop(0, 'rgba(255,248,220,0.22)');
-          grad.addColorStop(1, 'rgba(255,248,220,0.0)');
-          ctx.fillStyle = grad; ctx.fillRect(0, hy, W, H - hy);
-        }
+      // Night Headlight Glow for sensor path only (display beams drawn above before cars)
+      if (applyPostFX && wp.hl > 0.4 && !isDisplay) {
+        const grad = ctx.createRadialGradient(W * 0.5, H * 0.72, 10, W * 0.5, H * 0.62, W * 0.42);
+        grad.addColorStop(0, 'rgba(255,248,220,0.22)');
+        grad.addColorStop(1, 'rgba(255,248,220,0.0)');
+        ctx.fillStyle = grad; ctx.fillRect(0, hy, W, H - hy);
       }
 
       if (isDisplay) ctx.restore();
@@ -1592,11 +2153,90 @@
         chw[i] = r / 255.0; chw[plane + i] = g / 255.0; chw[2 * plane + i] = b / 255.0;
         d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b;
       }
-      DOM.sensorCanvas.getContext('2d').putImageData(id, 0, 0);
+      lastSensorRGBA = d;
+      const sCtx = DOM.sensorCanvas.getContext('2d');
+      sCtx.putImageData(id, 0, 0);
+      if (cvAnalysisMode && lastOut && lastOut.saliency) {
+        drawSaliencyOverlay(sCtx, lastOut.saliency);
+      }
       return chw;
     }
 
-    // Reusable 24x24 offscreen buffers for ultra-fast BEV & FLOW rendering
+    // Reusable 24x24 & 12x7 offscreen buffers for ultra-fast BEV, FLOW, IPM & Saliency rendering
+    const salBufCvs = document.createElement('canvas'); salBufCvs.width = 12; salBufCvs.height = 7;
+    const salBufCtx = salBufCvs.getContext('2d');
+    const salImgData = salBufCtx.createImageData(12, 7);
+
+    function drawSaliencyOverlay(sCtx, saliency) {
+      const sd = salImgData.data;
+      for (let i = 0; i < 84; i++) {
+        const v = Math.max(0, Math.min(1, saliency[i]));
+        // Inferno-like heatmap: purple -> orange -> bright yellow
+        const R = Math.round(Math.min(255, v * 420));
+        const G = Math.round(Math.max(0, (v - 0.35) * 390));
+        const B = Math.round(v < 0.5 ? v * 260 : Math.max(0, (1 - v) * 260));
+        const o = i * 4;
+        sd[o] = R; sd[o + 1] = G; sd[o + 2] = B;
+        sd[o + 3] = Math.round(40 + v * 175);
+      }
+      salBufCtx.putImageData(salImgData, 0, 0);
+      sCtx.save();
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.globalAlpha = 0.68;
+      sCtx.drawImage(salBufCvs, 0, 0, 96, 54);
+      sCtx.restore();
+    }
+
+    function drawClassicalIpmPanel(fCtx) {
+      if (!lastSensorRGBA) return;
+      const fd = futImgData.data;
+      const W = 96, H = 54;
+      const fx = W * 0.68, fy = fx, cx = W * 0.5, cy = H * 0.42;
+      const camH = 1.45, pitch = 0.10;
+      const sp = Math.sin(pitch), cp = Math.cos(pitch);
+      const luma = (u, v) => {
+        const iu = Math.max(0, Math.min(W - 1, u | 0));
+        const iv = Math.max(0, Math.min(H - 1, v | 0));
+        const idx = (iv * W + iu) * 4;
+        return 0.299 * lastSensorRGBA[idx] + 0.587 * lastSensorRGBA[idx + 1] + 0.114 * lastSensorRGBA[idx + 2];
+      };
+      for (let r = 0; r < 24; r++) {
+        const zEgo = (1.0 - (r + 0.5) / 24.0) * 36.0;
+        for (let c = 0; c < 24; c++) {
+          const xEgo = ((c + 0.5) / 24.0) * 24.0 - 12.0;
+          const o = (r * 24 + c) * 4;
+          if (zEgo < 1.8) {
+            fd[o] = 15; fd[o + 1] = 23; fd[o + 2] = 42; fd[o + 3] = 255;
+            continue;
+          }
+          // Inverse Perspective Mapping (y_world = 0 ground plane -> camera pinhole u,v)
+          const dy = -camH;
+          const yp = dy * cp + zEgo * sp;
+          const zp = -dy * sp + zEgo * cp;
+          const u = cx + fx * (xEgo / zp);
+          const v = cy - fy * (yp / zp);
+          if (u < 1 || u >= W - 1 || v < H * 0.42 || v >= H - 1) {
+            fd[o] = 15; fd[o + 1] = 23; fd[o + 2] = 42; fd[o + 3] = 255;
+            continue;
+          }
+          const iu = u | 0, iv = v | 0;
+          const pIdx = (iv * W + iu) * 4;
+          // Sobel Gradient Magnitude (classical edge detector)
+          const gx = -luma(iu - 1, iv - 1) + luma(iu + 1, iv - 1) - 2 * luma(iu - 1, iv) + 2 * luma(iu + 1, iv) - luma(iu - 1, iv + 1) + luma(iu + 1, iv + 1);
+          const gy = -luma(iu - 1, iv - 1) - 2 * luma(iu, iv - 1) - luma(iu + 1, iv - 1) + luma(iu - 1, iv + 1) + 2 * luma(iu, iv + 1) + luma(iu + 1, iv + 1);
+          const edge = Math.min(255, Math.hypot(gx, gy) * 0.65);
+          const isEdge = edge > 58;
+          fd[o] = isEdge ? 34 : Math.round(lastSensorRGBA[pIdx] * 0.72);
+          fd[o + 1] = isEdge ? 211 : Math.round(lastSensorRGBA[pIdx + 1] * 0.72);
+          fd[o + 2] = isEdge ? 238 : Math.round(lastSensorRGBA[pIdx + 2] * 0.72);
+          fd[o + 3] = 255;
+        }
+      }
+      futBufCtx.putImageData(futImgData, 0, 0);
+      fCtx.imageSmoothingEnabled = false;
+      fCtx.drawImage(futBufCvs, 0, 0, 144, 144);
+      fCtx.fillStyle = '#fff'; fCtx.fillRect(70, 138, 4, 5);
+    }
     const bevBufCvs = document.createElement('canvas'); bevBufCvs.width = 24; bevBufCvs.height = 24;
     const bevBufCtx = bevBufCvs.getContext('2d');
     const bevImgData = bevBufCtx.createImageData(24, 24);
@@ -1661,34 +2301,38 @@
         bCtx.stroke();
       }
 
-      // 2. Live Neural Future Dynamic Flow (t+0.5s cyan, t+1.0s yellow)
+      // 2. Live Neural Future Dynamic Flow OR Classical Sobel+IPM Comparison
       const fCtx = DOM.futCanvas.getContext('2d');
-      const fd = futImgData.data;
-      for (let i = 0; i < 576; i++) {
-        const pRoad = out.bevProbs[i];
-        const pF0 = out.bevProbs[1728 + i];
-        const pF1 = out.bevProbs[2304 + i];
-        let R = 15, G = 23, B = 42;
-        if (heatmapMode) {
-          const roadW = Math.min(1, pRoad * 1.1);
-          R = 15 + roadW * 38 + pF0 * 40 + pF1 * 235;
-          G = 23 + roadW * 45 + pF0 * 165 + pF1 * 180;
-          B = 42 + roadW * 55 + pF0 * 210 - pF1 * 15;
-        } else {
-          if (pF1 > 0.35) { R = 250; G = 204; B = 21; }
-          else if (pF0 > 0.35) { R = 56; G = 189; B = 248; }
-          else if (pRoad > 0.45) { R = 51; G = 65; B = 85; }
+      if (cvAnalysisMode) {
+        drawClassicalIpmPanel(fCtx);
+      } else {
+        const fd = futImgData.data;
+        for (let i = 0; i < 576; i++) {
+          const pRoad = out.bevProbs[i];
+          const pF0 = out.bevProbs[1728 + i];
+          const pF1 = out.bevProbs[2304 + i];
+          let R = 15, G = 23, B = 42;
+          if (heatmapMode) {
+            const roadW = Math.min(1, pRoad * 1.1);
+            R = 15 + roadW * 38 + pF0 * 40 + pF1 * 235;
+            G = 23 + roadW * 45 + pF0 * 165 + pF1 * 180;
+            B = 42 + roadW * 55 + pF0 * 210 - pF1 * 15;
+          } else {
+            if (pF1 > 0.35) { R = 250; G = 204; B = 21; }
+            else if (pF0 > 0.35) { R = 56; G = 189; B = 248; }
+            else if (pRoad > 0.45) { R = 51; G = 65; B = 85; }
+          }
+          const o = i * 4;
+          fd[o] = Math.max(0, Math.min(255, R));
+          fd[o + 1] = Math.max(0, Math.min(255, G));
+          fd[o + 2] = Math.max(0, Math.min(255, B));
+          fd[o + 3] = 255;
         }
-        const o = i * 4;
-        fd[o] = Math.max(0, Math.min(255, R));
-        fd[o + 1] = Math.max(0, Math.min(255, G));
-        fd[o + 2] = Math.max(0, Math.min(255, B));
-        fd[o + 3] = 255;
+        futBufCtx.putImageData(futImgData, 0, 0);
+        fCtx.imageSmoothingEnabled = false;
+        fCtx.drawImage(futBufCvs, 0, 0, 144, 144);
+        fCtx.fillStyle = '#fff'; fCtx.fillRect(70, 138, 4, 5);
       }
-      futBufCtx.putImageData(futImgData, 0, 0);
-      fCtx.imageSmoothingEnabled = false;
-      fCtx.drawImage(futBufCvs, 0, 0, 144, 144);
-      fCtx.fillStyle = '#fff'; fCtx.fillRect(70, 138, 4, 5);
 
       // 3. Live Neural Monocular Depth Prediction (7x12 upscaled magma-like palette)
       const dCtx = DOM.depthCanvas.getContext('2d');
@@ -2002,6 +2646,9 @@
               V51_SPARSE_W = d.spW;
               V51_WEIGHTS_B64 = d.b64;
               brain = new Masar60V51Brain();
+              // Silent JIT warmup pass so first live frames run at full speed
+              brain.step(new Float32Array(3 * 54 * 96), 0.25);
+              brain.reset();
               self.postMessage({ type: 'ready' });
             } else if (d.type === 'reset') {
               if (brain) brain.reset();
@@ -2019,8 +2666,9 @@
                 wpModes: out.wpModes,
                 modeProbs: out.modeProbs,
                 bevProbs: out.bevProbs,
-                depthPred: out.depthPred
-              }, [out.ctrl.buffer, out.wpModes.buffer, out.modeProbs.buffer, out.bevProbs.buffer, out.depthPred.buffer]);
+                depthPred: out.depthPred,
+                saliency: out.saliency
+              }, [out.ctrl.buffer, out.wpModes.buffer, out.modeProbs.buffer, out.bevProbs.buffer, out.depthPred.buffer, out.saliency.buffer]);
             }
           };
         `;
@@ -2038,10 +2686,36 @@
             lastOut = d;
             lastMs = d.ms;
             if (autoMode && (!paused || d.forceStep)) {
-              lastSteer = d.ctrl[0]; lastThr = d.ctrl[1]; lastBrk = d.ctrl[2];
-              const st = stepPhysics(lastSteer, lastThr, lastBrk, 0.05);
-              const yawErr = wrapAngle(sim.yaw - st.tyaw);
-              updateHudAndControls(st, yawErr, lastOut, lastMs, true);
+              netSteer = d.ctrl[0]; netThr = d.ctrl[1]; netBrk = d.ctrl[2];
+              // Convert winning MTP waypoints into world coordinates for 60 Hz Pure-Pursuit tracking
+              if (inferSnap && !blindfold) {
+                let bestM = 0;
+                if (d.modeProbs[1] > d.modeProbs[bestM]) bestM = 1;
+                if (d.modeProbs[2] > d.modeProbs[bestM]) bestM = 2;
+                const syI = Math.sin(inferSnap.yaw), cyI = Math.cos(inferSnap.yaw);
+                const newWps = [];
+                for (let k = 0; k < 6; k++) {
+                  const wx = d.wpModes[bestM * 12 + k * 2];
+                  const wz = d.wpModes[bestM * 12 + k * 2 + 1];
+                  newWps.push({
+                    x: inferSnap.x + wx * cyI + wz * syI,
+                    z: inferSnap.z - wx * syI + wz * cyI
+                  });
+                }
+                worldWps = newWps;
+              } else {
+                worldWps = [];
+              }
+              if (d.forceStep) {
+                lastSteer = netSteer; lastThr = netThr; lastBrk = netBrk;
+                const st = stepPhysics(lastSteer, lastThr, lastBrk, 0.05);
+                const yawErr = wrapAngle(sim.yaw - st.tyaw);
+                updateHudAndControls(st, yawErr, lastOut, lastMs, true);
+              } else {
+                const st = sampleTrack(sim.tr, sim.x, sim.z);
+                const yawErr = wrapAngle(sim.yaw - st.tyaw);
+                updateHudAndControls(st, yawErr, lastOut, lastMs, true);
+              }
               needsRender = true;
             } else {
               // Background perception refresh during 60 FPS manual driving
@@ -2074,6 +2748,7 @@
 
     function dispatchBrainStep(forceStep = false) {
       if (!sim || workerPending > 0) return;
+      inferSnap = { x: sim.x, z: sim.z, yaw: sim.yaw };
       const sensorCHW = captureSensorTensor();
       if (workerReady && brainWorker) {
         workerPending += 1;
@@ -2148,11 +2823,47 @@
 
       if (!paused) {
         if (!autoMode) {
-          // 60 FPS non-blocking manual physics & controls (skip heavy background neural inference)
+          // 60 FPS non-blocking manual physics & controls
           const dt = Math.min(0.04, Math.max(0.004, rawDt)) * simSpeed;
           stepManualFrame(dt, ts);
         } else {
-          // 20 Hz autonomous inference (non-blocking via Worker when available)
+          // 60 Hz Neural Waypoint Tracker + Safety Shield (silky 60 FPS + zero stale-steer drift)
+          const dt = Math.min(0.035, Math.max(0.004, rawDt)) * simSpeed;
+          let targetSteer = netSteer;
+          if (worldWps.length >= 3 && !blindfold) {
+            const lookDist = Math.max(4.0, Math.min(11.0, 3.5 + 0.35 * sim.speed));
+            let tgt = worldWps[worldWps.length - 1];
+            for (let i = 0; i < worldWps.length; i++) {
+              const d = Math.hypot(worldWps[i].x - sim.x, worldWps[i].z - sim.z);
+              if (d >= lookDist) { tgt = worldWps[i]; break; }
+            }
+            const alpha = wrapAngle(Math.atan2(tgt.x - sim.x, tgt.z - sim.z) - sim.yaw);
+            const dist = Math.max(3.0, Math.hypot(tgt.x - sim.x, tgt.z - sim.z));
+            const delta = Math.atan2(2.0 * 2.6 * Math.sin(alpha), dist);
+            const ppSteer = Math.max(-1, Math.min(1, 1.35 * delta / 0.52));
+            targetSteer = 0.68 * ppSteer + 0.32 * netSteer;
+          }
+          // Smooth steering & Safety Shield longitudinal control
+          const sAlpha = 1 - Math.exp(-16 * dt);
+          lastSteer += (targetSteer - lastSteer) * sAlpha;
+          let tgtThr = netThr, tgtBrk = netBrk;
+          if (!blindfold && lastTtc < 1.8) {
+            tgtThr = 0;
+            tgtBrk = Math.max(netBrk, Math.min(1.0, (1.8 - lastTtc) * 0.85));
+          } else if (!blindfold && lastTtc < 2.6) {
+            tgtThr = Math.min(netThr, 0.25);
+          }
+          lastThr = tgtThr; lastBrk = tgtBrk;
+
+          const st = stepPhysics(lastSteer, lastThr, lastBrk, dt);
+          if (ts - lastBgNeuralTs >= 66) {
+            lastBgNeuralTs = ts;
+            const yawErr = wrapAngle(sim.yaw - st.tyaw);
+            updateHudAndControls(st, yawErr, lastOut, null, false);
+          }
+          needsRender = true;
+
+          // Async neural planner at max throughput (~5-20 Hz)
           const intervalMs = 48 / simSpeed;
           if (workerReady) {
             if (workerPending === 0 && ts - lastTick >= intervalMs) {
@@ -2250,6 +2961,7 @@
       sim.x = nx;
       sim.z = nz;
       sim.yaw = sim.tr.yaws[st.idx];
+      camDisplayYaw = sim.yaw;
       sim.speed = 6.0;
       sim.prevS = st.along;
       sim.disengageSteps = 0;
@@ -2257,6 +2969,8 @@
       resetBrain();
       lastOut = null;
       lastSteer = lastThr = lastBrk = 0;
+      netSteer = netThr = netBrk = 0;
+      worldWps = []; inferSnap = null;
       manSteer = manThr = manBrk = 0;
       lastTtc = computeMinTTC();
       DOM.kSpeed.textContent = '6.0 m/s';
@@ -2298,6 +3012,33 @@
     DOM.stepBtn.onclick = () => { if (paused && sim) stepSingleFrame(); DOM.stepBtn.blur(); };
     DOM.resetBtn.onclick = () => { resetSim(); syncHudStatus(); DOM.resetBtn.blur(); };
     DOM.focusBtn.onclick = () => { toggleFocusMode(); DOM.focusBtn.blur(); };
+
+    // Quick Defense Scenario Presets
+    document.querySelectorAll('.scenario-btn[data-scenario]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sc = btn.dataset.scenario;
+        if (sc === 'blindfold_test') {
+          toggleBlindfold();
+          btn.blur();
+          return;
+        }
+        if (blindfold) toggleBlindfold();
+        if (!autoMode) toggleAutoMode();
+        if (paused) togglePause();
+        if (sc === 'night_gauntlet') {
+          DOM.trackSel.value = 'test_gauntlet';
+          weatherKey = 'night';
+          DOM.weatherSel.value = 'night';
+        } else if (sc === 'night_fog') {
+          DOM.trackSel.value = 'test_s_ridge';
+          weatherKey = 'night_fog';
+          DOM.weatherSel.value = 'night_fog';
+        }
+        resetSim();
+        syncHudStatus();
+        btn.blur();
+      });
+    });
 
     function exportTelemetry(format) {
       if (!sim || !sim.telemetryLog.length) return;
@@ -2344,6 +3085,17 @@
     }
     DOM.exportCsvBtn.onclick = () => { exportTelemetry('csv'); DOM.exportCsvBtn.blur(); };
     DOM.exportJsonBtn.onclick = () => { exportTelemetry('json'); DOM.exportJsonBtn.blur(); };
+
+    DOM.cvModeBtn.onclick = () => {
+      cvAnalysisMode = !cvAnalysisMode;
+      DOM.cvModeBtn.classList.toggle('active', cvAnalysisMode);
+      DOM.cvModeBtn.textContent = cvAnalysisMode ? 'كلاسيكي + انتباه' : 'رؤية كلاسيكية';
+      DOM.futTag.textContent = cvAnalysisMode ? 'IPM' : 'FLOW';
+      DOM.futCaption.textContent = cvAnalysisMode ? 'رؤية كلاسيكية (Sobel+IPM)' : 'تنبؤ الحركة (t+0.5 / 1.0s)';
+      if (lastOut) drawNeuralPanels(lastOut);
+      needsRender = true;
+      DOM.cvModeBtn.blur();
+    };
 
     DOM.heatToggleBtn.onclick = () => {
       heatmapMode = !heatmapMode;

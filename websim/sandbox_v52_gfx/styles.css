@@ -148,18 +148,18 @@
     .controls-bar {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 5px;
       flex-wrap: wrap;
     }
 
     .ctrl-group {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 4px 6px;
+      padding: 3px 5px;
     }
 
     .ctrl-label {
@@ -642,9 +642,13 @@
     .lap-bar-meta {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       font-size: 11px;
       color: var(--ink-soft);
       margin-bottom: 5px;
+    }
+
+    #hudProgText {
       font-family: var(--font-mono);
     }
 
@@ -1159,6 +1163,35 @@
       background: rgba(56, 189, 248, 0.14);
       border-color: rgba(56, 189, 248, 0.45);
       color: var(--cyan);
+    }
+
+    .scenario-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .scenario-btn {
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 5px 6px;
+      border-radius: 7px;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      background: rgba(34, 211, 238, 0.08);
+      color: var(--ink-soft);
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .scenario-btn:hover {
+      color: var(--cyan);
+      border-color: rgba(34, 211, 238, 0.55);
+      background: rgba(34, 211, 238, 0.16);
     }
 
     /* ── Minimap & Shortcuts ── */

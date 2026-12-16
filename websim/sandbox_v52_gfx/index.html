@@ -292,6 +292,8 @@
             <span>الإدراك العصبي 3D الحي</span>
           </div>
           <div class="card-head-actions">
+            <button type="button" id="cvModeBtn" class="chip-toggle"
+              title="مقارنة الرؤية الحاسوبية الكلاسيكية (Sobel + IPM) وخريطة انتباه CNN مع الإدراك العميق">رؤية كلاسيكية</button>
             <button type="button" id="heatToggleBtn" class="chip-toggle"
               title="تبديل عرض خرائط BEV بين التصنيف الحاد والاحتمالات الحرارية">تصنيف حاد</button>
             <span class="card-chip">K⁻¹ → 24×24</span>
@@ -310,9 +312,9 @@
           <div class="sensor-tile" data-zoom="futCanvas" data-title="تنبؤ الحركة المستقبلية (t+0.5s / 1.0s)">
             <div class="sensor-frame sq">
               <canvas id="futCanvas" width="144" height="144"></canvas>
-              <span class="sensor-tag">FLOW</span>
+              <span class="sensor-tag" id="futTag">FLOW</span>
             </div>
-            <span class="sensor-caption">تنبؤ الحركة (t+0.5 / 1.0s)</span>
+            <span class="sensor-caption" id="futCaption">تنبؤ الحركة (t+0.5 / 1.0s)</span>
           </div>
 
           <div class="sensor-tile" data-zoom="sensorCanvas" data-title="مدخل الكاميرا العصبي (96×54 RGB)">
@@ -450,6 +452,12 @@
 
         <div class="map-frame">
           <canvas id="mapCanvas" width="360" height="128"></canvas>
+        </div>
+
+        <div class="scenario-strip" aria-label="سيناريوهات العرض الأكاديمي">
+          <button type="button" class="scenario-btn" data-scenario="night_gauntlet" title="تشغيل حلبة الاختبار ليلاً">ليل Gauntlet</button>
+          <button type="button" class="scenario-btn" data-scenario="night_fog" title="تشغيل اختبار الضباب الليلي OOD">ضباب ليلي OOD</button>
+          <button type="button" class="scenario-btn" data-scenario="blindfold_test" title="حجب الكاميرا لإثبات الاعتماد البصري">اختبار الحجب</button>
         </div>
 
         <div class="shortcuts-bar">

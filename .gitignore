@@ -31,3 +31,4 @@ DRIVE_MANIFEST.md
 *.pptx
 *.docx
 websim/sandbox_v52_gfx/Masar60_V52_Autonomous_WebSim_offline.html
+websim/sandbox_v52_gfx/weights_v52.js
