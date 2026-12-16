@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>مسار 60 V5.2 — محاكي القيادة الذاتية 3D BEV (النسخة المرقّاة)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17h14v-5l-2.2-4.4A2 2 0 0 0 15 6.5H9a2 2 0 0 0-1.8 1.1L5 12v5Z" />
+            <circle cx="7.5" cy="17" r="2" />
+            <circle cx="16.5" cy="17" r="2" />
+            <path d="M9 3.5c2-1 4-1 6 0" stroke="#10b981" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>مسار 60 — محاكي القيادة الذاتية 3D BEV</h1>
+            <span class="version-tag">V5.2 Pro</span>
+          </div>
+          <div class="brand-sub">
+            <span class="parity-ok">V5.2 Night/Recovery DAgger</span>
+            <span class="sep">•</span>
+            <span>425K Params</span>
+            <span class="sep">•</span>
+            <span>AR MTP + Zero-CDN Offline</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="ctrl-group">
+          <span class="ctrl-label">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+              <line x1="4" y1="22" x2="4" y2="15" />
+            </svg>
+            الحلبة
+          </span>
+          <select id="trackSel" class="ctrl-select" title="اختيار الحلبة">
+            <option value="test_gauntlet" selected>Test Gauntlet (محجوزة)</option>
+            <option value="test_s_ridge">Test S-Ridge (محجوزة)</option>
+            <option value="train_chicane">Train Chicane</option>
+            <option value="train_serpent">Train Serpent</option>
+            <option value="train_clover">Train Clover</option>
+            <option value="train_switchback">Train Switchback</option>
+          </select>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+            </svg>
+            الطقس
+          </span>
+          <select id="weatherSel" class="ctrl-select" title="تبديل الطقس والإضاءة حيًا">
+            <option value="daylight" selected>نهار صافٍ (Daylight)</option>
+            <option value="sunset">غروب وظلال (Sunset)</option>
+            <option value="overcast_fog">ضباب فيزيائي (Fog)</option>
+            <option value="night">ليل + مصابيح (Night)</option>
+            <option value="night_fog">OOD ليل + ضباب</option>
+          </select>
+        </div>
+
+        <!-- Hidden canonical camSel synced with segmented buttons -->
+        <select id="camSel" class="visually-hidden" aria-label="زاوية الكاميرا">
+          <option value="chase" selected>chase</option>
+          <option value="cockpit">cockpit</option>
+          <option value="hood">hood</option>
+        </select>
+        <div class="seg-group" role="group" aria-label="زاوية الكاميرا">
+          <button type="button" class="seg-btn is-selected" data-cam="chase">خلفية</button>
+          <button type="button" class="seg-btn" data-cam="cockpit">قمرة</button>
+          <button type="button" class="seg-btn" data-cam="hood">غطاء</button>
+        </div>
+
+        <div class="seg-group" role="group" aria-label="سرعة المحاكاة" title="سرعة الزمن">
+          <button type="button" class="seg-btn mono" data-speed="0.5">0.5×</button>
+          <button type="button" class="seg-btn mono is-selected" data-speed="1">1×</button>
+          <button type="button" class="seg-btn mono" data-speed="2">2×</button>
+        </div>
+
+        <button type="button" id="arBtn" class="action-btn ar-on" title="إظهار مسار MTP ومؤشرات الخطر على الطريق (V)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>AR مسار</span>
+        </button>
+
+        <button type="button" id="modeBtn" class="action-btn active">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="10" rx="2" />
+            <circle cx="12" cy="5" r="2" />
+            <path d="M12 7v4" />
+            <line x1="8" y1="16" x2="8" y2="16" />
+            <line x1="16" y1="16" x2="16" y2="16" />
+          </svg>
+          <span id="modeBtnText">قيادة ذاتية V5.2</span>
+        </button>
+
+        <button type="button" id="blindBtn" class="action-btn" title="اختبار حجب الكاميرا لإثبات الاعتماد البصري (B)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+            <line x1="2" y1="2" x2="22" y2="22" />
+          </svg>
+          <span>حجب الكاميرا</span>
+        </button>
+
+        <button type="button" id="pauseBtn" class="action-btn" title="إيقاف مؤقت / استئناف (Space)">
+          <svg id="pauseIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="4" width="4" height="16" />
+            <rect x="14" y="4" width="4" height="16" />
+          </svg>
+          <span id="pauseBtnText">إيقاف</span>
+        </button>
+
+        <button type="button" id="stepBtn" class="action-btn icon-only" title="تقديم إطار واحد عند الإيقاف (N)"
+          aria-label="تقديم إطار واحد" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <polygon points="5 4 15 12 5 20 5 4" />
+            <line x1="19" y1="5" x2="19" y2="19" />
+          </svg>
+        </button>
+
+        <button type="button" id="resetBtn" class="action-btn icon-only" title="إعادة ضبط المحاكاة (R)"
+          aria-label="إعادة ضبط المحاكاة">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+
+        <button type="button" id="focusBtn" class="action-btn icon-only" title="توسيع شاشة المحاكاة (F)"
+          aria-label="توسيع شاشة المحاكاة">
+          <svg id="focusIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" y1="3" x2="14" y2="10" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Primary 3D Driving Stage -->
+    <section class="stage-shell">
+      <div class="viewport-wrap">
+        <div class="viewport-vignette"></div>
+
+        <div class="vp-hud-top">
+          <div class="hud-pill">
+            <span id="statusDot" class="status-dot"></span>
+            <span id="hudModeText">القيادة الذاتية V5.2 نشطة</span>
+          </div>
+
+          <div class="hud-pill ltr-nums" id="hudLapPill">
+            <span>اللفة <strong id="hudLapNum" class="hud-val-ltr">1</strong></span>
+            <span style="opacity:0.35">|</span>
+            <span id="hudLapTime" class="hud-val-ltr">00:00.0</span>
+            <span style="opacity:0.35">|</span>
+            <span>TTC <strong id="hudTtc" class="hud-val-ltr ttc-ok">∞</strong></span>
+          </div>
+
+          <div class="hud-pill" id="hudEnvPill">
+            <span id="hudTrackLbl">Test Gauntlet</span>
+            <span style="opacity:0.35">|</span>
+            <span id="hudWeatherLbl" style="color:var(--cyan)">Daylight</span>
+          </div>
+        </div>
+
+        <div id="blindBanner" class="blind-banner">
+          الكاميرا محجوبة (Blindfold Test) — لاحظ انهيار رادار 3D BEV والمسار المتوقّع
+        </div>
+
+        <div id="disengageBanner" class="disengage-banner" role="alert" aria-hidden="true">
+          <span>السيارة خارج مجال رؤية المسار (Disengagement)</span>
+          <button type="button" id="recoverBtn" class="recover-btn" title="إرجاع السيارة إلى منتصف المسار (K)">
+            <span>إرجاع للمسار</span><kbd>K</kbd>
+          </button>
+        </div>
+
+        <div id="lapToast" class="lap-toast" role="status" aria-live="polite" aria-hidden="true">
+          <span class="lap-toast-badge" id="lapToastTitle">اكتملت اللفة 1</span>
+          <span id="lapToastBody" class="hud-val-ltr">--</span>
+        </div>
+
+        <canvas id="mainCanvas"></canvas>
+
+        <!-- Touch / On-screen Manual Controls (shown in Manual Mode) -->
+        <div id="touchPad" class="touch-pad" aria-label="أزرار القيادة اليدوية">
+          <div class="touch-cluster">
+            <button type="button" class="touch-btn" data-key="KeyA" aria-label="انعطاف يسار">◀</button>
+            <button type="button" class="touch-btn" data-key="KeyD" aria-label="انعطاف يمين">▶</button>
+          </div>
+          <div class="touch-cluster">
+            <button type="button" class="touch-btn brk" data-key="KeyS" aria-label="مكابح">▼</button>
+            <button type="button" class="touch-btn gas" data-key="KeyW" aria-label="تسارع">▲</button>
+          </div>
+        </div>
+
+        <div class="vp-hud-bottom">
+          <div class="speed-cluster">
+            <span id="hudSpeedNum" class="speed-main">0.0</span>
+            <div class="speed-unit">
+              <span>m/s</span>
+              <span id="hudKmh" class="kmh">0 km/h</span>
+            </div>
+          </div>
+          <div class="lap-bar-hud">
+            <div class="lap-bar-meta">
+              <span>التقدّم في اللفة <span id="hudBestLap" style="color:var(--muted)"></span></span>
+              <span id="hudProgText">0.0%</span>
+            </div>
+            <div class="lap-track">
+              <div id="hudProgFill" class="lap-fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6 Precision Telemetry KPI Cards -->
+      <div class="kpi-strip">
+        <div class="kpi-card" style="--kpi-accent: var(--cyan);">
+          <div class="kpi-lbl">السرعة</div>
+          <div class="kpi-val" id="kSpeed">0.0 m/s</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent: var(--emerald);">
+          <div class="kpi-lbl">التقدّم في اللفة</div>
+          <div class="kpi-val" id="kProg">0.0%</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent: var(--rose);">
+          <div class="kpi-lbl">الاصطدامات</div>
+          <div class="kpi-val" id="kCol">0</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent: var(--amber);">
+          <div class="kpi-lbl">الانحراف الجانبي</div>
+          <div class="kpi-val" id="kLat">0.00 m</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent: var(--violet);">
+          <div class="kpi-lbl">نمط المسار (MTP)</div>
+          <div class="kpi-val" id="kMode">M0</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent: var(--cyan);">
+          <div class="kpi-lbl">زمن الاستدلال</div>
+          <div class="kpi-val" id="kMs">0 ms</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Side Telemetry & Neural Perception Console -->
+    <aside class="side-console">
+      <!-- Neural 3D Perception Card -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 3v9l6.36 6.36" />
+              <circle cx="12" cy="12" r="4" />
+            </svg>
+            <span>الإدراك العصبي 3D الحي</span>
+          </div>
+          <div class="card-head-actions">
+            <button type="button" id="heatToggleBtn" class="chip-toggle"
+              title="تبديل عرض خرائط BEV بين التصنيف الحاد والاحتمالات الحرارية">تصنيف حاد</button>
+            <span class="card-chip">K⁻¹ → 24×24</span>
+          </div>
+        </div>
+
+        <div class="perception-grid">
+          <div class="sensor-tile" data-zoom="bevCanvas" data-title="رادار 3D BEV + مسار MTP">
+            <div class="sensor-frame sq">
+              <canvas id="bevCanvas" width="144" height="144"></canvas>
+              <span class="sensor-tag">BEV</span>
+            </div>
+            <span class="sensor-caption">رادار 3D BEV + مسار MTP</span>
+          </div>
+
+          <div class="sensor-tile" data-zoom="futCanvas" data-title="تنبؤ الحركة المستقبلية (t+0.5s / 1.0s)">
+            <div class="sensor-frame sq">
+              <canvas id="futCanvas" width="144" height="144"></canvas>
+              <span class="sensor-tag">FLOW</span>
+            </div>
+            <span class="sensor-caption">تنبؤ الحركة (t+0.5 / 1.0s)</span>
+          </div>
+
+          <div class="sensor-tile" data-zoom="sensorCanvas" data-title="مدخل الكاميرا العصبي (96×54 RGB)">
+            <div class="sensor-frame wide">
+              <canvas id="sensorCanvas" width="96" height="54"></canvas>
+              <span class="sensor-tag">RGB</span>
+            </div>
+            <span class="sensor-caption">مدخل الكاميرا (96×54)</span>
+          </div>
+
+          <div class="sensor-tile" data-zoom="depthCanvas" data-title="خريطة العمق العصبية الأحادية (7×12)">
+            <div class="sensor-frame wide">
+              <canvas id="depthCanvas" width="96" height="54"></canvas>
+              <span class="sensor-tag">DEPTH</span>
+            </div>
+            <span class="sensor-caption">خريطة العمق العصبية</span>
+          </div>
+        </div>
+
+        <div class="hover-readout" id="hoverReadout">
+          <span>مرّر المؤشر للفحص أو اضغط للتكبير</span>
+          <span class="val" id="hoverVal">--</span>
+        </div>
+
+        <div class="legend-pills">
+          <span class="legend-pill"><i class="legend-dot" style="background:#64748b"></i>طريق</span>
+          <span class="legend-pill"><i class="legend-dot" style="background:#f59e0b"></i>عقبة ثابتة</span>
+          <span class="legend-pill"><i class="legend-dot" style="background:#ef4444"></i>مركبة</span>
+          <span class="legend-pill"><i class="legend-dot" style="background:#22c55e"></i>مسار MTP</span>
+          <span class="legend-pill"><i class="legend-dot" style="background:#38bdf8"></i>t+0.5s</span>
+          <span class="legend-pill"><i class="legend-dot" style="background:#facc15"></i>t+1.0s</span>
+        </div>
+      </div>
+
+      <!-- Signed Actuator Telemetry + Sparkline Card -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <line x1="4" y1="21" x2="4" y2="14" />
+              <line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" />
+              <line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="1" y1="14" x2="7" y2="14" />
+              <line x1="9" y1="8" x2="15" y2="8" />
+              <line x1="17" y1="16" x2="23" y2="16" />
+            </svg>
+            <span>أوامر القيادة الموقّعة</span>
+          </div>
+          <span id="ctrlModeLbl" class="card-chip">Autonomous V5.2</span>
+        </div>
+
+        <div class="actuator-list">
+          <div class="act-row">
+            <span class="act-name">التوجيه</span>
+            <div class="meter-track">
+              <div class="meter-center-tick"></div>
+              <div id="bSteer" class="meter-fill steer" style="left:50%;width:0%"></div>
+            </div>
+            <span id="vSteer" class="act-val">0.00</span>
+          </div>
+
+          <div class="act-row">
+            <span class="act-name">التسارع</span>
+            <div class="meter-track">
+              <div id="bThr" class="meter-fill thr" style="width:0%"></div>
+            </div>
+            <span id="vThr" class="act-val">0.00</span>
+          </div>
+
+          <div class="act-row">
+            <span class="act-name">المكابح</span>
+            <div class="meter-track">
+              <div id="bBrk" class="meter-fill brk" style="width:0%"></div>
+            </div>
+            <span id="vBrk" class="act-val">0.00</span>
+          </div>
+        </div>
+
+        <div class="spark-wrap">
+          <div class="spark-head">
+            <span>مخطط الانحراف الجانبي والسرعة (آخر 90 إطار)</span>
+            <span class="hud-val-ltr" style="color:var(--cyan)" id="sparkStats">--</span>
+          </div>
+          <canvas id="sparkCanvas" width="360" height="44"></canvas>
+        </div>
+
+        <div class="run-metrics-grid">
+          <div class="run-metric">
+            <div class="run-metric-lbl">متوسط السرعة</div>
+            <div class="run-metric-val" id="mAvgSpd">0.0 m/s</div>
+          </div>
+          <div class="run-metric">
+            <div class="run-metric-lbl">أقصى انحراف</div>
+            <div class="run-metric-val" id="mMaxLat">0.00 m</div>
+          </div>
+          <div class="run-metric">
+            <div class="run-metric-lbl">أقل TTC</div>
+            <div class="run-metric-val" id="mMinTtc">∞</div>
+          </div>
+          <div class="run-metric">
+            <div class="run-metric-lbl">متوسط الاستدلال</div>
+            <div class="run-metric-val" id="mAvgMs">0 ms</div>
+          </div>
+        </div>
+
+        <div class="export-row">
+          <span class="card-chip" id="logCountLbl">0 إطار مسجّل</span>
+          <div class="export-btns">
+            <button type="button" id="exportCsvBtn" class="export-btn" title="تصدير سجل القياسات بصيغة CSV">تصدير
+              CSV</button>
+            <button type="button" id="exportJsonBtn" class="export-btn" title="تصدير تقرير التجربة بصيغة JSON">تصدير
+              JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Track Minimap Card -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+              <line x1="8" y1="2" x2="8" y2="18" />
+              <line x1="16" y1="6" x2="16" y2="22" />
+            </svg>
+            <span>خريطة الحلبة الحية</span>
+          </div>
+          <span class="card-chip">2D Radar + FOV</span>
+        </div>
+
+        <div class="map-frame">
+          <canvas id="mapCanvas" width="360" height="128"></canvas>
+        </div>
+
+        <div class="shortcuts-bar">
+          <span class="kbd-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> قيادة</span>
+          <span class="kbd-item"><kbd>Space</kbd> إيقاف</span>
+          <span class="kbd-item"><kbd>N</kbd> خطوة</span>
+          <span class="kbd-item"><kbd>V</kbd> AR</span>
+          <span class="kbd-item"><kbd>M</kbd> الوضع</span>
+          <span class="kbd-item"><kbd>B</kbd> حجب</span>
+          <span class="kbd-item"><kbd>C</kbd> كاميرا</span>
+          <span class="kbd-item"><kbd>F</kbd> تركيز</span>
+          <span class="kbd-item"><kbd>K</kbd> إرجاع</span>
+          <span class="kbd-item"><kbd>R</kbd> إعادة</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Zoom Lightbox for Neural Canvases -->
+  <div id="zoomModal" class="zoom-modal" role="dialog" aria-modal="true" aria-labelledby="zoomTitle">
+    <div class="zoom-card">
+      <div class="zoom-head">
+        <span id="zoomTitle" class="zoom-title">معاينة اللوحة العصبية</span>
+        <button type="button" id="zoomCloseBtn" class="action-btn icon-only" aria-label="إغلاق">✕</button>
+      </div>
+      <canvas id="zoomCanvas" width="360" height="360"></canvas>
+    </div>
+  </div>
+
+  <script src="weights_v52.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>

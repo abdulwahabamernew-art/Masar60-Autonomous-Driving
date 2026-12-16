@@ -23,3 +23,11 @@ checkpoints/
 # Colab/local artifacts
 .ipynb_checkpoints/
 .DS_Store
+
+# Local-only Drive extras and office exports
+local_drive_extras/
+_drive_compare/
+DRIVE_MANIFEST.md
+*.pptx
+*.docx
+websim/sandbox_v52_gfx/Masar60_V52_Autonomous_WebSim_offline.html
