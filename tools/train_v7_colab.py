@@ -86,56 +86,60 @@ def main() -> int:
     n_params = sum(p.numel() for p in model.parameters())
     print(f"[V7] MobileBEV params: {n_params:,}")
 
-    model.train()
-    for ep in range(1, epochs + 1):
-        perm = np.random.permutation(len(data))
-        losses = []
-        for i in range(0, len(data), args.batch_size):
-            idx = perm[i:i + args.batch_size]
-            B = len(idx)
-            img = torch.tensor(np.stack([data[j]["img"] for j in idx]), device=device)
-            spd = torch.tensor(np.stack([data[j]["speed"] for j in idx]), device=device)
-            wps = torch.tensor(np.stack([data[j]["wps"] for j in idx]), device=device)
-            tspd = torch.tensor(np.stack([data[j]["tgt_speed"] for j in idx]), device=device)
-            bnow = torch.tensor(np.stack([data[j]["bev_now"] for j in idx]), device=device)
-            bfut = torch.tensor(np.stack([data[j]["bev_fut"] for j in idx]), device=device)
-            dep = torch.tensor(np.stack([data[j]["depth"] for j in idx]), device=device)
-            sgn = torch.tensor([data[j]["sign"] for j in idx], dtype=torch.long, device=device)
+    def train_epochs(n_ep: int, tag: str) -> None:
+        model.train()
+        for ep in range(1, n_ep + 1):
+            perm = np.random.permutation(len(data))
+            losses = []
+            for i in range(0, len(data), args.batch_size):
+                idx = perm[i:i + args.batch_size]
+                B = len(idx)
+                img = torch.tensor(np.stack([data[j]["img"] for j in idx]), device=device)
+                spd = torch.tensor(np.stack([data[j]["speed"] for j in idx]), device=device)
+                wps = torch.tensor(np.stack([data[j]["wps"] for j in idx]), device=device)
+                tspd = torch.tensor(np.stack([data[j]["tgt_speed"] for j in idx]), device=device)
+                bnow = torch.tensor(np.stack([data[j]["bev_now"] for j in idx]), device=device)
+                bfut = torch.tensor(np.stack([data[j]["bev_fut"] for j in idx]), device=device)
+                dep = torch.tensor(np.stack([data[j]["depth"] for j in idx]), device=device)
+                sgn = torch.tensor([data[j]["sign"] for j in idx], dtype=torch.long, device=device)
 
-            h0 = model.init_hidden(B, device)
-            out = model(img, spd, h0)
-            loss, _ = compute_v7_multitask_loss(out, model.fov_mask, wps, tspd, bnow, bfut, dep, sgn)
-            opt.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
-            opt.step()
-            losses.append(float(loss.item()))
-        print(f"[V7] Epoch {ep}/{epochs} — loss: {np.mean(losses):.4f}")
+                h0 = model.init_hidden(B, device)
+                out = model(img, spd, h0)
+                loss, _ = compute_v7_multitask_loss(out, model.fov_mask, wps, tspd, bnow, bfut, dep, sgn)
+                opt.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+                opt.step()
+                losses.append(float(loss.item()))
+            print(f"[V7] {tag} Epoch {ep}/{n_ep} — loss: {np.mean(losses):.4f}")
 
-    # Closed-loop smoke evaluation on reserved TEST_TRACKS[0]
-    model.eval()
-    ctrl = PurePursuitSafetyController()
-    tr_test = attach_traffic_signs(make_track_v5(TEST_TRACKS[0], seed=77), seed=77)
-    sim = Sim3D_V5(tr_test, weather=sample_weather("night"))
-    h = model.init_hidden(1, device)
+    def eval_closed_loop(n_steps: int, tag: str) -> None:
+        model.eval()
+        ctrl = PurePursuitSafetyController()
+        tr_test = attach_traffic_signs(make_track_v5(TEST_TRACKS[0], seed=77), seed=77)
+        sim = Sim3D_V5(tr_test, weather=sample_weather("night"))
+        h = model.init_hidden(1, device)
+        with torch.no_grad():
+            for _ in range(n_steps):
+                rgb, _ = render_camera_v7(sim, W=128, H=72)
+                t_img = torch.from_numpy(rgb.transpose(2, 0, 1).astype(np.float32) / 255.0)[None].to(device)
+                t_spd = torch.tensor([[sim.speed]], dtype=torch.float32, device=device)
+                out = model(t_img, t_spd, h)
+                h = out["h_next"]
+                m_best = int(torch.argmax(out["mode_logits"][0]).item())
+                wps_ego = out["wp_modes"][0, m_best].cpu().numpy()
+                bev_p = torch.sigmoid(torch.cat([out["bev_now_logits"], out["bev_fut_logits"]], dim=1))[0].cpu().numpy()
+                tgt_s = float(out["target_speed_mps"][0, 0].item())
+                s, t, b = ctrl.compute_control(wps_ego, tgt_s, sim.speed, bev_p)
+                sim.step(s, t, b, dt=0.05)
+        st = sim.state()
+        print(f"[V7] {tag} Closed-loop eval ({n_steps} steps): progress={st['progress']*100:.1f}%, collisions={st['collisions']}")
+
+    train_epochs(epochs, "BC")
     eval_steps = 20 if args.smoke else 400
-    with torch.no_grad():
-        for _ in range(eval_steps):
-            rgb, _ = render_camera_v7(sim, W=128, H=72)
-            t_img = torch.from_numpy(rgb.transpose(2, 0, 1).astype(np.float32) / 255.0)[None].to(device)
-            t_spd = torch.tensor([[sim.speed]], dtype=torch.float32, device=device)
-            out = model(t_img, t_spd, h)
-            h = out["h_next"]
-            m_best = int(torch.argmax(out["mode_logits"][0]).item())
-            wps_ego = out["wp_modes"][0, m_best].cpu().numpy()
-            bev_p = torch.sigmoid(torch.cat([out["bev_now_logits"], out["bev_fut_logits"]], dim=1))[0].cpu().numpy()
-            tgt_s = float(out["target_speed_mps"][0, 0].item())
-            s, t, b = ctrl.compute_control(wps_ego, tgt_s, sim.speed, bev_p)
-            sim.step(s, t, b, dt=0.05)
-    st = sim.state()
-    print(f"[V7] Closed-loop eval ({eval_steps} steps): progress={st['progress']*100:.1f}%, collisions={st['collisions']}")
+    eval_closed_loop(eval_steps, "Post-BC")
 
-    # Optional DAgger refinement round
+    # Optional DAgger refinement round + fine-tuning
     if not args.smoke and args.dagger_rounds > 0:
         ctrl_dag = PurePursuitSafetyController()
         for r_idx in range(1, args.dagger_rounds + 1):
@@ -168,6 +172,8 @@ def main() -> int:
                     sim_d.step(s_d, th_d, br_d, dt=0.05)
             data.extend(dag_samples)
             print(f"[V7] DAgger round {r_idx}: added {len(dag_samples)} frames (total={len(data)})")
+            train_epochs(6, f"DAgger-R{r_idx}")
+            eval_closed_loop(eval_steps, f"Post-DAgger-R{r_idx}")
 
     save_dir = Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)

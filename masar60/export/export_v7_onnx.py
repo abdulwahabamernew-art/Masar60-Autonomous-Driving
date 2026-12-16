@@ -26,15 +26,16 @@ def export_v7_to_onnx(model: Masar60V7MobileBEV, out_path: str | Path) -> List[f
     with torch.no_grad():
         pt_outs = [o.numpy() for o in wrapper(img, spd, h0)]
 
-    torch.onnx.export(
-        wrapper,
-        (img, spd, h0),
-        str(out_path),
+    export_kwargs = dict(
         input_names=["img", "speed_mps", "h_prev"],
         output_names=["wp_modes", "mode_probs", "bev_probs", "depth_pred", "sign_probs", "target_speed_mps", "h_next"],
         opset_version=17,
         do_constant_folding=True,
     )
+    try:
+        torch.onnx.export(wrapper, (img, spd, h0), str(out_path), dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(wrapper, (img, spd, h0), str(out_path), **export_kwargs)
 
     sess = ort.InferenceSession(str(out_path), providers=["CPUExecutionProvider"])
     ort_outs = sess.run(None, {"img": img.numpy(), "speed_mps": spd.numpy(), "h_prev": h0.numpy()})

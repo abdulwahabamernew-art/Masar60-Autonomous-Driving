@@ -99,10 +99,10 @@ def main() -> int:
     v52_road = {}
     if v52_report.is_file():
         raw = json.loads(v52_report.read_text(encoding="utf-8"))
-        v52_summary = raw.get("v52_summary", {})
+        comp = raw.get("v51_vs_v52_comparison", {})
         for k in ("daylight", "night", "night_fog"):
-            if k in v52_summary:
-                v52_road[k] = v52_summary[k].get("road_iou", None)
+            if k in comp:
+                v52_road[k] = comp[k].get("v52_summary", {}).get("road_iou", None)
 
     lines = [
         "# Masar60 V7 Ablation Benchmark (Classical CV vs V5.2 vs V7 MobileBEV)",
