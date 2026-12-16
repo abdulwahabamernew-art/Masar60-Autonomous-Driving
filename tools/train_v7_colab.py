@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""
+Masar60 V7 Training & Evaluation Pipeline (Colab GPU / Local Smoke Test)
+========================================================================
+Collects right-lane + overtaking + traffic-sign episodes from Sim3D_V7,
+trains Masar60V7MobileBEV with BPTT/BC, evaluates closed-loop with
+PurePursuitSafetyController, and exports ONNX.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.masar60_v5_env import (
+    TEST_TRACKS,
+    TRAIN_TRACKS,
+    Sim3D_V5,
+    make_track_v5,
+    render_bev_ground_truth,
+    sample_weather,
+)
+from masar60.core import Masar60V7MobileBEV, compute_v7_multitask_loss
+from masar60.sim import attach_traffic_signs, oracle_action_v7, render_camera_v7
+from masar60.control import PurePursuitSafetyController
+from masar60.export import export_v7_to_onnx
+
+
+def collect_episodes(tracks, weathers, steps_per_ep: int, seed: int = 2026):
+    rng = np.random.default_rng(seed)
+    samples = []
+    for t_name in tracks:
+        for w_name in weathers:
+            tr = attach_traffic_signs(make_track_v5(t_name, seed=seed), seed=seed)
+            sim = Sim3D_V5(tr, weather=sample_weather(w_name, rng=rng))
+            for _ in range(steps_per_ep):
+                rgb, depth = render_camera_v7(sim, W=128, H=72, rng=rng)
+                bev_now, bev_fut = render_bev_ground_truth(sim, grid_h=24, grid_w=24, z_max=38.0, x_half=12.0)
+                steer, thr, brk, wps, tgt_spd, sign_id = oracle_action_v7(sim)
+                samples.append({
+                    "img": rgb.transpose(2, 0, 1).astype(np.float32) / 255.0,
+                    "speed": np.array([sim.speed], dtype=np.float32),
+                    "wps": wps,
+                    "tgt_speed": np.array([tgt_spd], dtype=np.float32),
+                    "bev_now": bev_now,
+                    "bev_fut": bev_fut,
+                    "depth": depth[None, :, :],
+                    "sign": int(sign_id),
+                })
+                sim.step(steer, thr, brk, dt=0.05)
+    return samples
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Train and evaluate Masar60 V7 MobileBEV")
+    parser.add_argument("--smoke", action="store_true", help="Fast 1-epoch CPU smoke test")
+    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--dagger-rounds", type=int, default=1)
+    parser.add_argument("--steps-per-ep", type=int, default=200)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--save-dir", type=str, default="checkpoints/v7")
+    parser.add_argument("--export-onnx", action="store_true", help="Export ONNX and verify parity")
+    args = parser.parse_args()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    tracks = TRAIN_TRACKS[:1] if args.smoke else TRAIN_TRACKS
+    weathers = ["daylight", "night"] if args.smoke else ["daylight", "sunset", "overcast_fog", "night", "night_fog"]
+    steps_ep = 24 if args.smoke else args.steps_per_ep
+    epochs = 1 if args.smoke else args.epochs
+
+    print(f"[V7] Collecting episodes on {device} (tracks={len(tracks)}, weathers={len(weathers)}, steps/ep={steps_ep})...")
+    data = collect_episodes(tracks, weathers, steps_per_ep=steps_ep)
+    print(f"[V7] Collected {len(data)} frames.")
+
+    model = Masar60V7MobileBEV(img_w=128, img_h=72).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"[V7] MobileBEV params: {n_params:,}")
+
+    model.train()
+    for ep in range(1, epochs + 1):
+        perm = np.random.permutation(len(data))
+        losses = []
+        for i in range(0, len(data), args.batch_size):
+            idx = perm[i:i + args.batch_size]
+            B = len(idx)
+            img = torch.tensor(np.stack([data[j]["img"] for j in idx]), device=device)
+            spd = torch.tensor(np.stack([data[j]["speed"] for j in idx]), device=device)
+            wps = torch.tensor(np.stack([data[j]["wps"] for j in idx]), device=device)
+            tspd = torch.tensor(np.stack([data[j]["tgt_speed"] for j in idx]), device=device)
+            bnow = torch.tensor(np.stack([data[j]["bev_now"] for j in idx]), device=device)
+            bfut = torch.tensor(np.stack([data[j]["bev_fut"] for j in idx]), device=device)
+            dep = torch.tensor(np.stack([data[j]["depth"] for j in idx]), device=device)
+            sgn = torch.tensor([data[j]["sign"] for j in idx], dtype=torch.long, device=device)
+
+            h0 = model.init_hidden(B, device)
+            out = model(img, spd, h0)
+            loss, _ = compute_v7_multitask_loss(out, model.fov_mask, wps, tspd, bnow, bfut, dep, sgn)
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+            opt.step()
+            losses.append(float(loss.item()))
+        print(f"[V7] Epoch {ep}/{epochs} — loss: {np.mean(losses):.4f}")
+
+    # Closed-loop smoke evaluation on reserved TEST_TRACKS[0]
+    model.eval()
+    ctrl = PurePursuitSafetyController()
+    tr_test = attach_traffic_signs(make_track_v5(TEST_TRACKS[0], seed=77), seed=77)
+    sim = Sim3D_V5(tr_test, weather=sample_weather("night"))
+    h = model.init_hidden(1, device)
+    eval_steps = 20 if args.smoke else 400
+    with torch.no_grad():
+        for _ in range(eval_steps):
+            rgb, _ = render_camera_v7(sim, W=128, H=72)
+            t_img = torch.from_numpy(rgb.transpose(2, 0, 1).astype(np.float32) / 255.0)[None].to(device)
+            t_spd = torch.tensor([[sim.speed]], dtype=torch.float32, device=device)
+            out = model(t_img, t_spd, h)
+            h = out["h_next"]
+            m_best = int(torch.argmax(out["mode_logits"][0]).item())
+            wps_ego = out["wp_modes"][0, m_best].cpu().numpy()
+            bev_p = torch.sigmoid(torch.cat([out["bev_now_logits"], out["bev_fut_logits"]], dim=1))[0].cpu().numpy()
+            tgt_s = float(out["target_speed_mps"][0, 0].item())
+            s, t, b = ctrl.compute_control(wps_ego, tgt_s, sim.speed, bev_p)
+            sim.step(s, t, b, dt=0.05)
+    st = sim.state()
+    print(f"[V7] Closed-loop eval ({eval_steps} steps): progress={st['progress']*100:.1f}%, collisions={st['collisions']}")
+
+    # Optional DAgger refinement round
+    if not args.smoke and args.dagger_rounds > 0:
+        ctrl_dag = PurePursuitSafetyController()
+        for r_idx in range(1, args.dagger_rounds + 1):
+            dag_samples = []
+            for t_name in tracks:
+                tr_d = attach_traffic_signs(make_track_v5(t_name, seed=2026 + r_idx), seed=2026 + r_idx)
+                sim_d = Sim3D_V5(tr_d, weather=sample_weather("night_fog"))
+                h_d = model.init_hidden(1, device)
+                for _ in range(steps_ep):
+                    rgb_d, depth_d = render_camera_v7(sim_d, W=128, H=72)
+                    bnow_d, bfut_d = render_bev_ground_truth(sim_d, grid_h=24, grid_w=24, z_max=38.0, x_half=12.0)
+                    _, _, _, wps_gt, tspd_gt, sign_gt = oracle_action_v7(sim_d)
+                    dag_samples.append({
+                        "img": rgb_d.transpose(2, 0, 1).astype(np.float32) / 255.0,
+                        "speed": np.array([sim_d.speed], dtype=np.float32),
+                        "wps": wps_gt, "tgt_speed": np.array([tspd_gt], dtype=np.float32),
+                        "bev_now": bnow_d, "bev_fut": bfut_d, "depth": depth_d[None, :, :], "sign": int(sign_gt),
+                    })
+                    with torch.no_grad():
+                        t_i = torch.from_numpy(dag_samples[-1]["img"])[None].to(device)
+                        t_s = torch.tensor([[sim_d.speed]], dtype=torch.float32, device=device)
+                        o_d = model(t_i, t_s, h_d)
+                        h_d = o_d["h_next"]
+                        mb = int(torch.argmax(o_d["mode_logits"][0]).item())
+                        s_d, th_d, br_d = ctrl_dag.compute_control(
+                            o_d["wp_modes"][0, mb].cpu().numpy(),
+                            float(o_d["target_speed_mps"][0, 0].item()),
+                            sim_d.speed,
+                        )
+                    sim_d.step(s_d, th_d, br_d, dt=0.05)
+            data.extend(dag_samples)
+            print(f"[V7] DAgger round {r_idx}: added {len(dag_samples)} frames (total={len(data)})")
+
+    save_dir = Path(args.save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_path = save_dir / "masar60_v7_mobilebev.pt"
+    torch.save(model.state_dict(), ckpt_path)
+    print(f"[V7] Saved checkpoint: {ckpt_path}")
+
+    if args.export_onnx:
+        onnx_path = save_dir / "masar60_v7_mobilebev.onnx"
+        diffs = export_v7_to_onnx(model, onnx_path)
+        print(f"[V7] Exported ONNX: {onnx_path} | max parity diffs: {[round(d, 7) for d in diffs]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

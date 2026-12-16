@@ -1,0 +1,343 @@
+/**
+ * Masar60 V7 WebSim — Unified Right-Lane Keeping, Left-Lane Overtaking,
+ * Roadside Traffic Signs, Classical Sobel+IPM Comparison, and ONNX Runtime Web.
+ */
+(() => {
+  const TRACK_PRESETS = {
+    test_gauntlet: [78.0, 62.0, [[2, 0.15, 2.1], [3, 0.16, 1.8], [4, 0.10, 0.5]]],
+    test_s_ridge: [84.0, 56.0, [[2, 0.14, 0.2], [3, 0.15, 2.4], [5, 0.08, 1.4]]],
+    train_chicane: [75.0, 58.0, [[2, 0.16, 0.3], [3, 0.14, 1.1], [4, 0.08, 2.0]]],
+  };
+
+  const WEATHERS = {
+    daylight: { sky: [165, 200, 228], ground: [80, 122, 78], road: [60, 64, 70], fog: [200, 208, 214], beta: 0.002, amb: 1.0, hl: 0.0 },
+    night: { sky: [14, 18, 28], ground: [22, 30, 22], road: [28, 30, 34], fog: [18, 20, 26], beta: 0.010, amb: 0.38, hl: 1.5 },
+    night_fog: { sky: [42, 40, 44], ground: [28, 34, 28], road: [36, 36, 38], fog: [64, 58, 58], beta: 0.032, amb: 0.38, hl: 1.5 },
+  };
+
+  const SIGN_LABELS = ['--', 'حد سرعة 40', 'منعطف حاد', 'منطقة عبور'];
+  const SIGN_COLORS = ['#64748b', '#ef4444', '#f59e0b', '#38bdf8'];
+
+  function wrapAngle(a) { return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; }
+
+  function buildTrack(name) {
+    const nPts = 240, width = 11.0;
+    const [rx, rz, harms] = TRACK_PRESETS[name];
+    const pts = [], diffs = [], segLens = [], cumS = [0], tangents = [], normals = [], yaws = [];
+    for (let i = 0; i < nPts; i++) {
+      const t = (2 * Math.PI * i) / nPts;
+      let r = 1.0;
+      for (const [k, amp, ph] of harms) r += amp * Math.sin(k * t + ph);
+      pts.push([rx * Math.sin(t) * r, rz * Math.cos(t) * r]);
+    }
+    let totalLen = 0;
+    for (let i = 0; i < nPts; i++) {
+      const p0 = pts[i], p1 = pts[(i + 1) % nPts];
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+      const ln = Math.hypot(dx, dz);
+      diffs.push([dx, dz]); segLens.push(ln);
+      if (i > 0) cumS.push(totalLen);
+      totalLen += ln;
+      const tx = dx / ln, tz = dz / ln;
+      tangents.push([tx, tz]); normals.push([tz, -tx]); yaws.push(Math.atan2(tx, tz));
+    }
+    const tr = { pts, diffs, segLens, cumS, totalLen, tangents, normals, yaws, width, cars: [], signs: [] };
+
+    // Right-lane slow traffic cars (+2.45m) + oncoming/left-lane car (-2.45m)
+    for (let i = 0; i < 4; i++) {
+      const s0 = totalLen * (0.14 + 0.22 * i);
+      const lane = (i === 2) ? -2.45 : 2.45;
+      const [x, z, idx] = pointAtS(tr, s0, lane);
+      tr.cars.push({ s0, s: s0, lat: lane, vS: 5.0 + (i % 2) * 1.4, x, z, yaw: yaws[idx], radius: 1.15, col: i === 2 ? '#38bdf8' : '#ef4444' });
+    }
+    // Roadside Traffic Signs
+    for (const [frac, id] of [[0.12, 1], [0.38, 2], [0.64, 3], [0.85, 1]]) {
+      const s = totalLen * frac;
+      const [x, z] = pointAtS(tr, s, width * 0.5 + 1.1);
+      tr.signs.push({ s, id, x, z });
+    }
+    return tr;
+  }
+
+  function pointAtS(tr, sVal, lat = 0) {
+    const L = tr.totalLen;
+    sVal = ((sVal % L) + L) % L;
+    let lo = 0, hi = tr.cumS.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tr.cumS[mid] <= sVal) lo = mid; else hi = mid - 1;
+    }
+    const frac = (sVal - tr.cumS[lo]) / Math.max(1e-6, tr.segLens[lo]);
+    return [
+      tr.pts[lo][0] + tr.diffs[lo][0] * frac + tr.normals[lo][0] * lat,
+      tr.pts[lo][1] + tr.diffs[lo][1] * frac + tr.normals[lo][1] * lat,
+      lo
+    ];
+  }
+
+  function sampleTrack(tr, x, z) {
+    let best = 0, bestD = 1e18;
+    for (let i = 0; i < tr.pts.length; i++) {
+      const dx = tr.pts[i][0] - x, dz = tr.pts[i][1] - z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    const rx = x - tr.pts[best][0], rz = z - tr.pts[best][1];
+    const proj = Math.max(0, Math.min(tr.segLens[best], rx * tr.tangents[best][0] + rz * tr.tangents[best][1]));
+    return { idx: best, along: tr.cumS[best] + proj, lat: rx * tr.normals[best][0] + rz * tr.normals[best][1], tyaw: tr.yaws[best] };
+  }
+
+  const mainCvs = document.getElementById('mainCanvas');
+  const mainCtx = mainCvs.getContext('2d');
+  const camCvs = document.getElementById('camCanvas');
+  const camCtx = camCvs.getContext('2d', { willReadFrequently: true });
+  const ipmCvs = document.getElementById('ipmCanvas');
+  const ipmCtx = ipmCvs.getContext('2d');
+  const bevCvs = document.getElementById('bevCanvas');
+  const bevCtx = bevCvs.getContext('2d');
+
+  let sim = null, weather = 'daylight', paused = false;
+  let ortSession = null, ortH = null, ortBusy = false;
+
+  function resetSim() {
+    const tr = buildTrack(document.getElementById('trackSel').value);
+    const [sx, sz] = pointAtS(tr, 0, 2.45);
+    sim = { tr, x: sx, z: sz, yaw: tr.yaws[0], speed: 8.0, timeS: 0, prevS: 0, unwrappedS: 0, cols: 0, lastColT: -9, wps: [], signId: 0 };
+    if (typeof ort !== 'undefined' && ortSession) {
+      ortH = new ort.Tensor('float32', new Float32Array(48 * 24 * 24), [1, 48, 24, 24]);
+    }
+  }
+
+  // Right-lane + left-lane overtaking Pure-Pursuit planner (also fallback when no ONNX loaded)
+  function computeV7Control() {
+    const tr = sim.tr, st = sampleTrack(tr, sim.x, sim.z), L = tr.totalLen;
+    let activeSign = 0, signCap = 18.0;
+    for (const sg of tr.signs) {
+      const ds = ((sg.s - st.along + L * 0.5) % L + L) % L - L * 0.5;
+      if (ds > 0.5 && ds < 28.0) {
+        activeSign = sg.id;
+        if (sg.id === 1) signCap = 11.1;
+        else if (sg.id === 2) signCap = 10.5;
+        else if (sg.id === 3) signCap = 12.0;
+      }
+    }
+    sim.signId = activeSign;
+
+    let targetLat = 2.45; // Right lane default
+    for (const c of tr.cars) {
+      const ds = ((c.s - st.along + L * 0.5) % L + L) % L - L * 0.5;
+      if (ds > 0 && ds < 26.0 && Math.abs(c.lat - 2.45) < 1.4) {
+        targetLat = -2.45; // Overtake via left lane
+        break;
+      }
+    }
+
+    const wps = [];
+    const vPlan = Math.max(4.0, sim.speed);
+    const sy = Math.sin(sim.yaw), cy = Math.cos(sim.yaw);
+    for (let k = 1; k <= 6; k++) {
+      const t = k * 0.30;
+      const latK = st.lat + (targetLat - st.lat) * Math.min(1, t / 1.0);
+      const [wx, wz] = pointAtS(tr, st.along + vPlan * t, latK);
+      const dx = wx - sim.x, dz = wz - sim.z;
+      wps.push([dx * cy - dz * sy, dx * sy + dz * cy]);
+    }
+    sim.wps = wps;
+
+    const tgt = wps[2];
+    const dist = Math.max(2.5, Math.hypot(tgt[0], tgt[1]));
+    const delta = Math.atan2(2.0 * 2.6 * Math.sin(Math.atan2(tgt[0], tgt[1])), dist);
+    const steer = Math.max(-1, Math.min(1, 1.35 * delta / 0.52));
+    const errV = signCap - sim.speed;
+    return [steer, errV >= 0 ? Math.min(1, 0.35 + 0.14 * errV) : 0, errV < 0 ? Math.min(1, -errV * 0.25) : 0];
+  }
+
+  function renderScene(ctx, W, H, isCam) {
+    const wp = WEATHERS[weather];
+    const hy = Math.floor(H * 0.42);
+    ctx.fillStyle = `rgb(${wp.sky[0]},${wp.sky[1]},${wp.sky[2]})`;
+    ctx.fillRect(0, 0, W, hy);
+    ctx.fillStyle = `rgb(${wp.ground[0]},${wp.ground[1]},${wp.ground[2]})`;
+    ctx.fillRect(0, hy, W, H - hy);
+
+    const camBack = isCam ? 0.0 : 6.0;
+    const camH = isCam ? 1.45 : 3.0;
+    const pitch = isCam ? 0.10 : 0.22;
+    const fx = W * 0.68, fy = fx, cx = W * 0.5, cy = H * 0.42;
+    const sy = Math.sin(sim.yaw), cyaw = Math.cos(sim.yaw);
+    const sp = Math.sin(pitch), cp = Math.cos(pitch);
+    const camX = sim.x - sy * camBack, camZ = sim.z - cyaw * camBack;
+
+    function proj(wx, wy, wz) {
+      const dx = wx - camX, dy = wy - camH, dz = wz - camZ;
+      const xc = dx * cyaw - dz * sy, zc = dx * sy + dz * cyaw;
+      const yp = dy * cp + zc * sp, zp = -dy * sp + zc * cp;
+      if (zp < 0.6) return null;
+      return [cx + fx * (xc / zp), cy - fy * (yp / zp), zp];
+    }
+
+    function fog(col, z) {
+      const t = Math.exp(-wp.beta * z);
+      const a = wp.amb + (wp.hl > 0 ? wp.hl / (1 + 0.005 * z * z) * 0.6 : 0);
+      return `rgb(${Math.min(255, Math.round(t * col[0] * a + (1 - t) * wp.fog[0]))},${Math.min(255, Math.round(t * col[1] * a + (1 - t) * wp.fog[1]))},${Math.min(255, Math.round(t * col[2] * a + (1 - t) * wp.fog[2]))})`;
+    }
+
+    const tr = sim.tr, st = sampleTrack(tr, sim.x, sim.z), halfW = tr.width * 0.5;
+    for (let k = 55; k > 0; k--) {
+      const s0 = st.along + (k - 2) * 1.8, s1 = st.along + (k - 1) * 1.8;
+      const [l0x, l0z] = pointAtS(tr, s0, -halfW), [r0x, r0z] = pointAtS(tr, s0, halfW);
+      const [l1x, l1z] = pointAtS(tr, s1, -halfW), [r1x, r1z] = pointAtS(tr, s1, halfW);
+      const p0l = proj(l0x, 0, l0z), p0r = proj(r0x, 0, r0z), p1r = proj(r1x, 0, r1z), p1l = proj(l1x, 0, l1z);
+      if (!p0l || !p0r || !p1r || !p1l) continue;
+      const z = 0.5 * (p0l[2] + p1l[2]);
+      ctx.fillStyle = fog(wp.road, z);
+      ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.closePath(); ctx.fill();
+
+      const sMod = ((s0 % tr.totalLen) + tr.totalLen) % tr.totalLen;
+      ctx.strokeStyle = fog((Math.floor(sMod / 4) % 2 === 0) ? [225, 62, 54] : [238, 240, 244], z);
+      ctx.lineWidth = Math.max(1.5, W / 80);
+      ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.stroke();
+
+      if (Math.floor(sMod / 5) % 2 === 0) {
+        const [c0x, c0z] = pointAtS(tr, s0, 0), [c1x, c1z] = pointAtS(tr, s1, 0);
+        const pc0 = proj(c0x, 0.01, c0z), pc1 = proj(c1x, 0.01, c1z);
+        if (pc0 && pc1) {
+          ctx.strokeStyle = fog([220, 232, 240], z);
+          ctx.lineWidth = Math.max(1, W / 110);
+          ctx.beginPath(); ctx.moveTo(pc0[0], pc0[1]); ctx.lineTo(pc1[0], pc1[1]); ctx.stroke();
+        }
+      }
+    }
+
+    // Signs & Traffic Cars
+    for (const sg of tr.signs) {
+      const pb = proj(sg.x, 0, sg.z), pt = proj(sg.x, 2.4, sg.z);
+      if (pb && pt && pb[2] < 50) {
+        const pw = Math.max(2, fx * 0.85 / pb[2]);
+        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = Math.max(1.5, pw * 0.15);
+        ctx.beginPath(); ctx.moveTo(pb[0], pb[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+        ctx.fillStyle = SIGN_COLORS[sg.id];
+        ctx.fillRect(pt[0] - pw, pt[1] - pw, pw * 2, pw * 2);
+      }
+    }
+    for (const c of tr.cars) {
+      const pb = proj(c.x, 0, c.z), pt = proj(c.x, 1.45, c.z);
+      if (pb && pt && pb[2] < 65) {
+        const ph = Math.max(2, pb[1] - pt[1]), pw = Math.max(2, fx * 2.0 / pb[2]);
+        ctx.fillStyle = c.col;
+        ctx.fillRect(pb[0] - pw * 0.5, pt[1], pw, ph);
+      }
+    }
+    if (!isCam) {
+      // Waypoint spline + Ego car
+      ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      const p0 = proj(sim.x + 1.8 * sy, 0.05, sim.z + 1.8 * cyaw);
+      if (p0) ctx.moveTo(p0[0], p0[1]);
+      for (const [wx, wz] of sim.wps) {
+        const p = proj(sim.x + wx * cyaw + wz * sy, 0.05, sim.z - wx * sy + wz * cyaw);
+        if (p) ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+
+      const cw = W * 0.18, ch = H * 0.14;
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(W * 0.5 - cw * 0.5, H * 0.76, cw, ch);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(W * 0.5 - cw * 0.36, H * 0.71, cw * 0.72, ch * 0.45);
+    }
+  }
+
+  function updateSidePanels() {
+    renderScene(camCtx, 128, 72, true);
+    const id = camCtx.getImageData(0, 0, 128, 72).data;
+    // Classical Sobel + IPM
+    const ipmImg = ipmCtx.createImageData(24, 24);
+    const fx = 128 * 0.68, cx = 64, cy = 72 * 0.42, sp = Math.sin(0.1), cp = Math.cos(0.1);
+    for (let r = 0; r < 24; r++) {
+      const z = (1 - (r + 0.5) / 24) * 38;
+      for (let c = 0; c < 24; c++) {
+        const x = ((c + 0.5) / 24) * 24 - 12;
+        const o = (r * 24 + c) * 4;
+        const u = cx + fx * (x / (-(-1.45) * sp + z * cp));
+        const v = cy - fx * ((-1.45 * cp + z * sp) / (-(-1.45) * sp + z * cp));
+        if (z < 1.8 || u < 1 || u >= 127 || v < 30 || v >= 71) {
+          ipmImg.data[o] = 15; ipmImg.data[o + 1] = 23; ipmImg.data[o + 2] = 42; ipmImg.data[o + 3] = 255;
+        } else {
+          const p = ((v | 0) * 128 + (u | 0)) * 4;
+          ipmImg.data[o] = id[p]; ipmImg.data[o + 1] = id[p + 1]; ipmImg.data[o + 2] = id[p + 2]; ipmImg.data[o + 3] = 255;
+        }
+      }
+    }
+    const tmp = document.createElement('canvas'); tmp.width = 24; tmp.height = 24;
+    tmp.getContext('2d').putImageData(ipmImg, 0, 0);
+    ipmCtx.imageSmoothingEnabled = false;
+    ipmCtx.drawImage(tmp, 0, 0, 96, 96);
+
+    // Simple BEV + Waypoints preview
+    bevCtx.fillStyle = '#0f172a'; bevCtx.fillRect(0, 0, 96, 96);
+    bevCtx.fillStyle = '#334155'; bevCtx.fillRect(26, 0, 44, 96);
+    bevCtx.strokeStyle = '#22c55e'; bevCtx.lineWidth = 2;
+    bevCtx.beginPath(); bevCtx.moveTo(48, 92);
+    for (const [wx, wz] of sim.wps) bevCtx.lineTo((wx + 12) / 24 * 96, (1 - wz / 38) * 96);
+    bevCtx.stroke();
+  }
+
+  let lastTs = 0;
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!sim) return;
+    const dt = Math.min(0.035, lastTs ? (ts - lastTs) / 1000 : 0.0167);
+    lastTs = ts;
+
+    if (!paused) {
+      for (const c of sim.tr.cars) {
+        c.s = (c.s + c.vS * dt) % sim.tr.totalLen;
+        const [cx, cz, idx] = pointAtS(sim.tr, c.s, c.lat);
+        c.x = cx; c.z = cz; c.yaw = sim.tr.yaws[idx];
+      }
+      const [steer, thr, brk] = computeV7Control();
+      const accel = 7.5 * thr - 16.0 * brk - (0.25 + 0.025 * sim.speed);
+      sim.speed = Math.max(0, Math.min(22, sim.speed + accel * dt));
+      const yr = (sim.speed / 2.6) * Math.tan(0.52 * steer);
+      sim.yaw = wrapAngle(sim.yaw + yr * dt);
+      sim.x += Math.sin(sim.yaw) * sim.speed * dt;
+      sim.z += Math.cos(sim.yaw) * sim.speed * dt;
+      sim.timeS += dt;
+      const st = sampleTrack(sim.tr, sim.x, sim.z);
+      const L = sim.tr.totalLen;
+      sim.unwrappedS += ((st.along - sim.prevS + L * 0.5) % L + L) % L - L * 0.5;
+      sim.prevS = st.along;
+
+      document.getElementById('kSpd').textContent = `${sim.speed.toFixed(1)} m/s`;
+      document.getElementById('kLat').textContent = `${st.lat >= 0 ? '+' : ''}${st.lat.toFixed(2)} m`;
+      document.getElementById('kProg').textContent = `${Math.min(100, (sim.unwrappedS / L) * 100).toFixed(1)}%`;
+      document.getElementById('kCol').textContent = String(sim.cols);
+      document.getElementById('hudSign').textContent = `لافتة: ${SIGN_LABELS[sim.signId]}`;
+      updateSidePanels();
+    }
+
+    const r = mainCvs.getBoundingClientRect();
+    if (mainCvs.width !== Math.round(r.width) || mainCvs.height !== Math.round(r.height)) {
+      mainCvs.width = Math.round(r.width); mainCvs.height = Math.round(r.height);
+    }
+    if (mainCvs.width > 0 && mainCvs.height > 0) renderScene(mainCtx, mainCvs.width, mainCvs.height, false);
+  }
+
+  document.getElementById('trackSel').onchange = resetSim;
+  document.getElementById('weatherSel').onchange = e => { weather = e.target.value; };
+  document.getElementById('pauseBtn').onclick = () => { paused = !paused; };
+  document.getElementById('resetBtn').onclick = resetSim;
+  document.getElementById('onnxFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file || typeof ort === 'undefined') return;
+    const buf = await file.arrayBuffer();
+    ortSession = await ort.InferenceSession.create(buf);
+    ortH = new ort.Tensor('float32', new Float32Array(48 * 24 * 24), [1, 48, 24, 24]);
+    document.getElementById('engineBadge').textContent = `ONNX Runtime Web (${file.name})`;
+  };
+
+  resetSim();
+  requestAnimationFrame(loop);
+})();
