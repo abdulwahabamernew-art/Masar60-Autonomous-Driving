@@ -360,7 +360,7 @@ def compute_v7_multitask_loss(
     loss_wp = per_mode_err.gather(1, best_mode.unsqueeze(1)).mean()
     loss_mode_ce = F.cross_entropy(out["mode_logits"], best_mode)
     loss_spd = F.smooth_l1_loss(out["target_speed_mps"], gt_target_speed) / 5.0
-    loss_plan = 0.45 * loss_wp + 0.15 * loss_mode_ce + 0.25 * loss_spd
+    loss_plan = 0.65 * loss_wp + 0.18 * loss_mode_ce + 0.25 * loss_spd
 
     pos_w_now = torch.tensor([1.0, 6.0, 8.0], device=gt_bev_now.device).view(1, 3, 1, 1)
     bce_now = F.binary_cross_entropy_with_logits(out["bev_now_logits"], gt_bev_now, pos_weight=pos_w_now, reduction="none")
@@ -379,9 +379,10 @@ def compute_v7_multitask_loss(
     loss_log_d = F.smooth_l1_loss(torch.log(out["depth_pred"].clamp(min=1.0)), torch.log(gt_depth_ds.clamp(min=1.0)))
     loss_depth = loss_l1_d + 0.5 * loss_log_d
 
-    loss_sign = F.cross_entropy(out["sign_logits"], gt_sign)
+    sign_weights = torch.tensor([0.35, 2.5, 2.5, 2.5], device=gt_sign.device)
+    loss_sign = F.cross_entropy(out["sign_logits"], gt_sign, weight=sign_weights)
 
-    total = loss_plan + 0.40 * loss_bev_now + 0.25 * loss_bev_fut + 0.30 * loss_depth + 0.20 * loss_sign
+    total = loss_plan + 0.40 * loss_bev_now + 0.25 * loss_bev_fut + 0.30 * loss_depth + 0.35 * loss_sign
     return total, {
         "total": float(total.item()),
         "plan": float(loss_plan.item()),

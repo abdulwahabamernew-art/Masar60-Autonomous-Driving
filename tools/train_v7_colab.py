@@ -24,8 +24,10 @@ from src.masar60_v5_env import (
     TRAIN_TRACKS,
     Sim3D_V5,
     make_track_v5,
+    point_at_s,
     render_bev_ground_truth,
     sample_weather,
+    wrap_angle,
 )
 from masar60.core import Masar60V7MobileBEV, compute_v7_multitask_loss
 from masar60.sim import attach_traffic_signs, oracle_action_v7, render_camera_v7
@@ -58,12 +60,47 @@ def collect_episodes(tracks, weathers, steps_per_ep: int, seed: int = 2026):
     return samples
 
 
+def collect_recovery_episodes(tracks, weathers, bursts_per_combo: int = 8, seed: int = 4040):
+    """Spawn perturbed off-lane / off-heading states and record oracle recovery back into right lane."""
+    rng = np.random.default_rng(seed)
+    samples = []
+    lat_offsets = [-3.9, -1.6, 0.2, 3.8, 4.25]
+    for t_name in tracks:
+        for w_name in weathers:
+            tr = attach_traffic_signs(make_track_v5(t_name, seed=seed), seed=seed)
+            sim = Sim3D_V5(tr, weather=sample_weather(w_name, rng=rng))
+            for _ in range(bursts_per_combo):
+                s_rand = float(rng.uniform(0.0, tr["total_len"]))
+                lat_pert = float(rng.choice(lat_offsets))
+                wx, wz, idx = point_at_s(tr, s_rand, lat_pert)
+                sim.x, sim.z = wx, wz
+                sim.yaw = wrap_angle(float(tr["yaws"][idx]) + float(rng.uniform(-0.36, 0.36)))
+                sim.speed = float(rng.uniform(6.0, 14.0))
+                sim.prev_s = s_rand
+                for _ in range(10):
+                    rgb, depth = render_camera_v7(sim, W=128, H=72, rng=rng)
+                    bev_now, bev_fut = render_bev_ground_truth(sim, grid_h=24, grid_w=24, z_max=38.0, x_half=12.0)
+                    steer, thr, brk, wps, tgt_spd, sign_id = oracle_action_v7(sim)
+                    samples.append({
+                        "img": rgb.transpose(2, 0, 1).astype(np.float32) / 255.0,
+                        "speed": np.array([sim.speed], dtype=np.float32),
+                        "wps": wps,
+                        "tgt_speed": np.array([tgt_spd], dtype=np.float32),
+                        "bev_now": bev_now,
+                        "bev_fut": bev_fut,
+                        "depth": depth[None, :, :],
+                        "sign": int(sign_id),
+                    })
+                    sim.step(steer, thr, brk, dt=0.05)
+    return samples
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Train and evaluate Masar60 V7 MobileBEV")
     parser.add_argument("--smoke", action="store_true", help="Fast 1-epoch CPU smoke test")
-    parser.add_argument("--epochs", type=int, default=15)
-    parser.add_argument("--dagger-rounds", type=int, default=1)
-    parser.add_argument("--steps-per-ep", type=int, default=200)
+    parser.add_argument("--epochs", type=int, default=18)
+    parser.add_argument("--dagger-rounds", type=int, default=3)
+    parser.add_argument("--steps-per-ep", type=int, default=300)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--save-dir", type=str, default="checkpoints/v7")
@@ -78,10 +115,14 @@ def main() -> int:
 
     print(f"[V7] Collecting episodes on {device} (tracks={len(tracks)}, weathers={len(weathers)}, steps/ep={steps_ep})...")
     data = collect_episodes(tracks, weathers, steps_per_ep=steps_ep)
-    print(f"[V7] Collected {len(data)} frames.")
+    rec_bursts = 2 if args.smoke else 8
+    rec_data = collect_recovery_episodes(tracks, weathers, bursts_per_combo=rec_bursts)
+    data.extend(rec_data)
+    print(f"[V7] Collected {len(data)} frames (including {len(rec_data)} recovery frames).")
 
     model = Masar60V7MobileBEV(img_w=128, img_h=72).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs))
 
     n_params = sum(p.numel() for p in model.parameters())
     print(f"[V7] MobileBEV params: {n_params:,}")
@@ -111,6 +152,8 @@ def main() -> int:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
                 opt.step()
                 losses.append(float(loss.item()))
+            if tag == "BC":
+                sched.step()
             print(f"[V7] {tag} Epoch {ep}/{n_ep} — loss: {np.mean(losses):.4f}")
 
     def eval_closed_loop(n_steps: int, tag: str) -> None:

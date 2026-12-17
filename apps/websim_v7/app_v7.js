@@ -97,19 +97,94 @@
   const bevCtx = bevCvs.getContext('2d');
 
   let sim = null, weather = 'daylight', paused = false;
-  let ortSession = null, ortH = null, ortBusy = false;
+  let ortSession = null, ortH = null, ortBusy = false, ortOut = null, ortMs = 0;
 
   function resetSim() {
     const tr = buildTrack(document.getElementById('trackSel').value);
     const [sx, sz] = pointAtS(tr, 0, 2.45);
     sim = { tr, x: sx, z: sz, yaw: tr.yaws[0], speed: 8.0, timeS: 0, prevS: 0, unwrappedS: 0, cols: 0, lastColT: -9, wps: [], signId: 0 };
+    ortOut = null;
     if (typeof ort !== 'undefined' && ortSession) {
       ortH = new ort.Tensor('float32', new Float32Array(48 * 24 * 24), [1, 48, 24, 24]);
     }
   }
 
-  // Right-lane + left-lane overtaking Pure-Pursuit planner (also fallback when no ONNX loaded)
+  async function runOnnxStep() {
+    if (!ortSession || ortBusy || !sim) return;
+    ortBusy = true;
+    try {
+      renderScene(camCtx, 128, 72, true);
+      const rgba = camCtx.getImageData(0, 0, 128, 72).data;
+      const plane = 72 * 128;
+      const chw = new Float32Array(3 * plane);
+      for (let i = 0; i < plane; i++) {
+        chw[i] = rgba[i * 4] / 255.0;
+        chw[plane + i] = rgba[i * 4 + 1] / 255.0;
+        chw[2 * plane + i] = rgba[i * 4 + 2] / 255.0;
+      }
+      const imgT = new ort.Tensor('float32', chw, [1, 3, 72, 128]);
+      const spdT = new ort.Tensor('float32', new Float32Array([sim.speed]), [1, 1]);
+      const t0 = performance.now();
+      const res = await ortSession.run({ img: imgT, speed_mps: spdT, h_prev: ortH });
+      ortMs = performance.now() - t0;
+      ortH = new ort.Tensor('float32', new Float32Array(res.h_next.data), [1, 48, 24, 24]);
+
+      const mProbs = res.mode_probs.data;
+      let bestM = 0;
+      if (mProbs[1] > mProbs[bestM]) bestM = 1;
+      if (mProbs[2] > mProbs[bestM]) bestM = 2;
+
+      const wpRaw = res.wp_modes.data;
+      const wps = [];
+      for (let k = 0; k < 6; k++) {
+        wps.push([wpRaw[bestM * 12 + k * 2], wpRaw[bestM * 12 + k * 2 + 1]]);
+      }
+
+      const sProbs = res.sign_probs.data;
+      let bestS = 0;
+      for (let s = 1; s < 4; s++) if (sProbs[s] > sProbs[bestS]) bestS = s;
+
+      ortOut = {
+        wps,
+        bevProbs: res.bev_probs.data,
+        signId: bestS,
+        targetSpeed: res.target_speed_mps.data[0],
+      };
+      document.getElementById('inferLbl').textContent = `ONNX ${ortMs.toFixed(1)} ms`;
+    } catch (err) {
+      console.error('ONNX step error:', err);
+    } finally {
+      ortBusy = false;
+    }
+  }
+
+  // 60Hz Pure-Pursuit + Safety Shield (uses ONNX outputs when loaded, or Oracle fallback)
   function computeV7Control() {
+    if (ortSession && ortOut) {
+      sim.wps = ortOut.wps;
+      sim.signId = ortOut.signId;
+      const tgt = sim.wps[Math.min(2, sim.wps.length - 1)];
+      const dist = Math.max(2.5, Math.hypot(tgt[0], tgt[1]));
+      const delta = Math.atan2(2.0 * 2.6 * Math.sin(Math.atan2(tgt[0], Math.max(0.5, tgt[1]))), dist);
+      const steer = Math.max(-1, Math.min(1, 1.35 * delta / 0.52));
+
+      // BEV Safety Shield over forward corridor (cols 10..13, rows 14..22)
+      let safeSpeed = ortOut.targetSpeed;
+      let hazard = 0;
+      const bev = ortOut.bevProbs;
+      for (let r = 14; r <= 22; r++) {
+        for (let c = 10; c <= 13; c++) {
+          const idx = r * 24 + c;
+          hazard = Math.max(hazard, bev[576 + idx], bev[1152 + idx]);
+        }
+      }
+      if (hazard > 0.65) safeSpeed = Math.min(safeSpeed, 3.5);
+      else if (hazard > 0.45) safeSpeed = Math.min(safeSpeed, 7.5);
+
+      const errV = safeSpeed - sim.speed;
+      return [steer, errV >= 0 ? Math.min(1, 0.35 + 0.14 * errV) : 0, errV < 0 ? Math.min(1, -errV * 0.25) : 0];
+    }
+
     const tr = sim.tr, st = sampleTrack(tr, sim.x, sim.z), L = tr.totalLen;
     let activeSign = 0, signCap = 18.0;
     for (const sg of tr.signs) {
@@ -275,9 +350,27 @@
     ipmCtx.imageSmoothingEnabled = false;
     ipmCtx.drawImage(tmp, 0, 0, 96, 96);
 
-    // Simple BEV + Waypoints preview
-    bevCtx.fillStyle = '#0f172a'; bevCtx.fillRect(0, 0, 96, 96);
-    bevCtx.fillStyle = '#334155'; bevCtx.fillRect(26, 0, 44, 96);
+    // BEV + Waypoints preview (live neural BEV when ONNX loaded)
+    if (ortSession && ortOut && ortOut.bevProbs) {
+      const bImg = bevCtx.createImageData(24, 24);
+      const bev = ortOut.bevProbs;
+      for (let i = 0; i < 576; i++) {
+        const pR = bev[i], pS = bev[576 + i], pD = bev[1152 + i];
+        let R = 15, G = 23, B = 42;
+        if (pD > 0.4) { R = 239; G = 68; B = 68; }
+        else if (pS > 0.4) { R = 245; G = 158; B = 11; }
+        else if (pR > 0.45) { R = 71; G = 85; B = 105; }
+        const o = i * 4;
+        bImg.data[o] = R; bImg.data[o + 1] = G; bImg.data[o + 2] = B; bImg.data[o + 3] = 255;
+      }
+      const bTmp = document.createElement('canvas'); bTmp.width = 24; bTmp.height = 24;
+      bTmp.getContext('2d').putImageData(bImg, 0, 0);
+      bevCtx.imageSmoothingEnabled = false;
+      bevCtx.drawImage(bTmp, 0, 0, 96, 96);
+    } else {
+      bevCtx.fillStyle = '#0f172a'; bevCtx.fillRect(0, 0, 96, 96);
+      bevCtx.fillStyle = '#334155'; bevCtx.fillRect(26, 0, 44, 96);
+    }
     bevCtx.strokeStyle = '#22c55e'; bevCtx.lineWidth = 2;
     bevCtx.beginPath(); bevCtx.moveTo(48, 92);
     for (const [wx, wz] of sim.wps) bevCtx.lineTo((wx + 12) / 24 * 96, (1 - wz / 38) * 96);
@@ -297,6 +390,7 @@
         const [cx, cz, idx] = pointAtS(sim.tr, c.s, c.lat);
         c.x = cx; c.z = cz; c.yaw = sim.tr.yaws[idx];
       }
+      if (ortSession && !ortBusy) runOnnxStep();
       const [steer, thr, brk] = computeV7Control();
       const accel = 7.5 * thr - 16.0 * brk - (0.25 + 0.025 * sim.speed);
       sim.speed = Math.max(0, Math.min(22, sim.speed + accel * dt));
@@ -332,12 +426,31 @@
   document.getElementById('onnxFile').onchange = async e => {
     const file = e.target.files[0];
     if (!file || typeof ort === 'undefined') return;
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.simd = true;
     const buf = await file.arrayBuffer();
-    ortSession = await ort.InferenceSession.create(buf);
+    ortSession = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'] });
     ortH = new ort.Tensor('float32', new Float32Array(48 * 24 * 24), [1, 48, 24, 24]);
     document.getElementById('engineBadge').textContent = `ONNX Runtime Web (${file.name})`;
   };
 
+  async function tryAutoLoadOnnx() {
+    if (typeof ort === 'undefined') return;
+    try {
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.simd = true;
+      const resp = await fetch('../../checkpoints/v7/masar60_v7_mobilebev.onnx');
+      if (!resp.ok) return;
+      const buf = await resp.arrayBuffer();
+      ortSession = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'] });
+      ortH = new ort.Tensor('float32', new Float32Array(48 * 24 * 24), [1, 48, 24, 24]);
+      document.getElementById('engineBadge').textContent = 'ONNX Runtime Web (V7 MobileBEV)';
+    } catch (e) {
+      console.warn('ONNX auto-load failed:', e);
+    }
+  }
+
   resetSim();
+  tryAutoLoadOnnx();
   requestAnimationFrame(loop);
 })();
