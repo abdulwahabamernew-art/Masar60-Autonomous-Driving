@@ -16,9 +16,11 @@ import sys
 import numpy as np
 import torch
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+V7_ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+for p in (str(ROOT), str(V7_ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 from src.masar60_v5_env import (
     TEST_TRACKS,
@@ -81,7 +83,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Classical CV vs V5.2 vs V7 ablation")
     parser.add_argument("--ckpt", type=str, default="", help="Optional V7 checkpoint .pt path")
     parser.add_argument("--smoke", action="store_true", help="Fast 20-step smoke benchmark")
-    parser.add_argument("--out", type=str, default="reports/V7_Ablation_Benchmark.md")
+    parser.add_argument("--out", type=str, default="v7/reports/V7_Ablation_Benchmark.md")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

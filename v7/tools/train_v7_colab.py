@@ -15,9 +15,11 @@ import sys
 import numpy as np
 import torch
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+V7_ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+for p in (str(ROOT), str(V7_ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 from src.masar60_v5_env import (
     TEST_TRACKS,
