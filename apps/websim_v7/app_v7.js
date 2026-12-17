@@ -227,10 +227,27 @@
     return [steer, errV >= 0 ? Math.min(1, 0.35 + 0.14 * errV) : 0, errV < 0 ? Math.min(1, -errV * 0.25) : 0];
   }
 
+  function drawPoly(ctx, pts, fillStyle, strokeStyle = null, lw = 1) {
+    for (let i = 0; i < pts.length; i++) if (!pts[i]) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    if (fillStyle) { ctx.fillStyle = fillStyle; ctx.fill(); }
+    if (strokeStyle) { ctx.strokeStyle = strokeStyle; ctx.lineWidth = lw; ctx.stroke(); }
+  }
+
   function renderScene(ctx, W, H, isCam) {
     const wp = WEATHERS[weather];
     const hy = Math.floor(H * 0.42);
-    ctx.fillStyle = `rgb(${wp.sky[0]},${wp.sky[1]},${wp.sky[2]})`;
+    if (!isCam) {
+      const sg = ctx.createLinearGradient(0, 0, 0, hy);
+      sg.addColorStop(0, weather === 'daylight' ? 'rgb(95,148,204)' : 'rgb(6,10,20)');
+      sg.addColorStop(1, `rgb(${wp.sky[0]},${wp.sky[1]},${wp.sky[2]})`);
+      ctx.fillStyle = sg;
+    } else {
+      ctx.fillStyle = `rgb(${wp.sky[0]},${wp.sky[1]},${wp.sky[2]})`;
+    }
     ctx.fillRect(0, 0, W, hy);
     ctx.fillStyle = `rgb(${wp.ground[0]},${wp.ground[1]},${wp.ground[2]})`;
     ctx.fillRect(0, hy, W, H - hy);
@@ -258,69 +275,152 @@
     }
 
     const tr = sim.tr, st = sampleTrack(tr, sim.x, sim.z), halfW = tr.width * 0.5;
-    for (let k = 55; k > 0; k--) {
-      const s0 = st.along + (k - 2) * 1.8, s1 = st.along + (k - 1) * 1.8;
+    const kMax = isCam ? 45 : 64;
+    const stepM = isCam ? 1.8 : 1.6;
+    for (let k = kMax; k > 0; k--) {
+      const s0 = st.along + (k - 2) * stepM, s1 = st.along + (k - 1) * stepM;
       const [l0x, l0z] = pointAtS(tr, s0, -halfW), [r0x, r0z] = pointAtS(tr, s0, halfW);
       const [l1x, l1z] = pointAtS(tr, s1, -halfW), [r1x, r1z] = pointAtS(tr, s1, halfW);
       const p0l = proj(l0x, 0, l0z), p0r = proj(r0x, 0, r0z), p1r = proj(r1x, 0, r1z), p1l = proj(l1x, 0, l1z);
       if (!p0l || !p0r || !p1r || !p1l) continue;
       const z = 0.5 * (p0l[2] + p1l[2]);
-      ctx.fillStyle = fog(wp.road, z);
-      ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.closePath(); ctx.fill();
-
       const sMod = ((s0 % tr.totalLen) + tr.totalLen) % tr.totalLen;
-      ctx.strokeStyle = fog((Math.floor(sMod / 4) % 2 === 0) ? [225, 62, 54] : [238, 240, 244], z);
-      ctx.lineWidth = Math.max(1.5, W / 80);
-      ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.stroke();
 
-      if (Math.floor(sMod / 5) % 2 === 0) {
-        const [c0x, c0z] = pointAtS(tr, s0, 0), [c1x, c1z] = pointAtS(tr, s1, 0);
-        const pc0 = proj(c0x, 0.01, c0z), pc1 = proj(c1x, 0.01, c1z);
-        if (pc0 && pc1) {
-          ctx.strokeStyle = fog([220, 232, 240], z);
-          ctx.lineWidth = Math.max(1, W / 110);
-          ctx.beginPath(); ctx.moveTo(pc0[0], pc0[1]); ctx.lineTo(pc1[0], pc1[1]); ctx.stroke();
+      // Asphalt surface
+      drawPoly(ctx, [p0l, p0r, p1r, p1l], fog(wp.road, z));
+
+      if (!isCam) {
+        // 3D Raised Curbs
+        const cRGB = (Math.floor(sMod / 4) % 2 === 0) ? [225, 62, 54] : [238, 240, 244];
+        const cCol = fog(cRGB, z);
+        const cOut = halfW + 0.42;
+        const [cl0x, cl0z] = pointAtS(tr, s0, -cOut), [cr0x, cr0z] = pointAtS(tr, s0, cOut);
+        const [cl1x, cl1z] = pointAtS(tr, s1, -cOut), [cr1x, cr1z] = pointAtS(tr, s1, cOut);
+        const p0li = proj(l0x, 0.07, l0z), p1li = proj(l1x, 0.07, l1z);
+        const p0ri = proj(r0x, 0.07, r0z), p1ri = proj(r1x, 0.07, r1z);
+        drawPoly(ctx, [proj(cl0x, 0.09, cl0z), p0li, p1li, proj(cl1x, 0.09, cl1z)], cCol);
+        drawPoly(ctx, [p0ri, proj(cr0x, 0.09, cr0z), proj(cr1x, 0.09, cr1z), p1ri], cCol);
+
+        // Solid white edge lines at ±4.65m
+        if (z < 85) {
+          const eCol = fog([228, 234, 240], z);
+          for (const eLat of [-4.65, 4.65]) {
+            const [e0lx, e0lz] = pointAtS(tr, s0, eLat - 0.07), [e0rx, e0rz] = pointAtS(tr, s0, eLat + 0.07);
+            const [e1lx, e1lz] = pointAtS(tr, s1, eLat - 0.07), [e1rx, e1rz] = pointAtS(tr, s1, eLat + 0.07);
+            drawPoly(ctx, [proj(e0lx, 0.01, e0lz), proj(e0rx, 0.01, e0rz), proj(e1rx, 0.01, e1rz), proj(e1lx, 0.01, e1lz)], eCol);
+          }
+        }
+        // Dashed lane divider at center
+        if ((sMod % 6.0) < 3.0 && z < 85) {
+          const [c0lx, c0lz] = pointAtS(tr, s0, -0.08), [c0rx, c0rz] = pointAtS(tr, s0, 0.08);
+          const [c1lx, c1lz] = pointAtS(tr, s1, -0.08), [c1rx, c1rz] = pointAtS(tr, s1, 0.08);
+          drawPoly(ctx, [proj(c0lx, 0.012, c0lz), proj(c0rx, 0.012, c0rz), proj(c1rx, 0.012, c1rz), proj(c1lx, 0.012, c1lz)], fog([220, 232, 240], z));
+        }
+        // Night streetlight poles
+        const segIdx = Math.floor(sMod / stepM);
+        if (segIdx % 12 === 0 && z < 75) {
+          for (const side of [-1, 1]) {
+            const [lx, lz] = pointAtS(tr, s0, side * (halfW + 1.6));
+            const [ax, az] = pointAtS(tr, s0, side * (halfW + 0.4));
+            const pb = proj(lx, 0, lz), pt = proj(lx, 4.4, lz), pa = proj(ax, 4.3, az);
+            if (pb && pt && pa) {
+              ctx.strokeStyle = fog([100, 116, 139], pb[2]); ctx.lineWidth = Math.max(1.5, fx * 0.1 / pb[2]);
+              ctx.beginPath(); ctx.moveTo(pb[0], pb[1]); ctx.lineTo(pt[0], pt[1]); ctx.lineTo(pa[0], pa[1]); ctx.stroke();
+              if (wp.hl > 0.3) {
+                ctx.fillStyle = 'rgba(253,224,140,0.45)';
+                ctx.beginPath(); ctx.arc(pa[0], pa[1], Math.max(4, fx * 0.65 / pa[2]), 0, Math.PI * 2); ctx.fill();
+              }
+            }
+          }
+        }
+      } else {
+        ctx.strokeStyle = fog((Math.floor(sMod / 4) % 2 === 0) ? [225, 62, 54] : [238, 240, 244], z);
+        ctx.lineWidth = Math.max(1.5, W / 80);
+        ctx.beginPath(); ctx.moveTo(p0l[0], p0l[1]); ctx.lineTo(p1l[0], p1l[1]); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p0r[0], p0r[1]); ctx.lineTo(p1r[0], p1r[1]); ctx.stroke();
+        if (Math.floor(sMod / 5) % 2 === 0) {
+          const [c0x, c0z] = pointAtS(tr, s0, 0), [c1x, c1z] = pointAtS(tr, s1, 0);
+          const pc0 = proj(c0x, 0.01, c0z), pc1 = proj(c1x, 0.01, c1z);
+          if (pc0 && pc1) {
+            ctx.strokeStyle = fog([220, 232, 240], z); ctx.lineWidth = Math.max(1, W / 110);
+            ctx.beginPath(); ctx.moveTo(pc0[0], pc0[1]); ctx.lineTo(pc1[0], pc1[1]); ctx.stroke();
+          }
         }
       }
     }
 
-    // Signs & Traffic Cars
+    // Night Headlights on asphalt (BEFORE vehicles)
+    if (!isCam && wp.hl > 0.4) {
+      for (const side of [-0.7, 0.7]) {
+        const pN = proj(sim.x + side * cyaw + 1.9 * sy, 0.03, sim.z - side * sy + 1.9 * cyaw);
+        const pL = proj(sim.x + (side - 2.3) * cyaw + 28 * sy, 0.03, sim.z - (side - 2.3) * sy + 28 * cyaw);
+        const pR = proj(sim.x + (side + 2.3) * cyaw + 28 * sy, 0.03, sim.z - (side + 2.3) * sy + 28 * cyaw);
+        if (pN && pL && pR) {
+          const g = ctx.createLinearGradient(pN[0], pN[1], 0.5 * (pL[0] + pR[0]), pL[1]);
+          g.addColorStop(0, 'rgba(255,250,225,0.32)'); g.addColorStop(1, 'rgba(255,250,225,0)');
+          drawPoly(ctx, [pN, pL, pR], g);
+        }
+      }
+    }
+
+    // Roadside 3D Traffic Signs
     for (const sg of tr.signs) {
       const pb = proj(sg.x, 0, sg.z), pt = proj(sg.x, 2.4, sg.z);
-      if (pb && pt && pb[2] < 50) {
+      if (pb && pt && pb[2] < 55) {
         const pw = Math.max(2, fx * 0.85 / pb[2]);
-        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = Math.max(1.5, pw * 0.15);
+        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = Math.max(1.5, pw * 0.16);
         ctx.beginPath(); ctx.moveTo(pb[0], pb[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
         ctx.fillStyle = SIGN_COLORS[sg.id];
         ctx.fillRect(pt[0] - pw, pt[1] - pw, pw * 2, pw * 2);
+        ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.2;
+        ctx.strokeRect(pt[0] - pw, pt[1] - pw, pw * 2, pw * 2);
       }
     }
+
+    // Traffic Cars (3D projected in display, fast box in 128x72 sensor)
     for (const c of tr.cars) {
       const pb = proj(c.x, 0, c.z), pt = proj(c.x, 1.45, c.z);
-      if (pb && pt && pb[2] < 65) {
+      if (!pb || !pt || pb[2] > 70) continue;
+      if (!isCam) {
+        const csy = Math.sin(c.yaw), ccy = Math.cos(c.yaw);
+        const P = (lx, ly, lz) => proj(c.x + lx * ccy + lz * csy, ly, c.z - lx * csy + lz * ccy);
+        const hw = 0.95, hl = 1.85;
+        drawPoly(ctx, [P(-hw, 0.01, -hl), P(hw, 0.01, -hl), P(hw, 0.01, hl), P(-hw, 0.01, hl)], 'rgba(2,6,12,0.5)');
+        drawPoly(ctx, [P(-hw, 0.78, -hl), P(hw, 0.78, -hl), P(hw * 0.75, 1.38, -0.8), P(-hw * 0.75, 1.38, -0.8)], '#0f172a');
+        drawPoly(ctx, [P(-hw, 0.16, -hl), P(hw, 0.16, -hl), P(hw, 0.78, -hl), P(-hw, 0.78, -hl)], c.col);
+        drawPoly(ctx, [P(-hw * 0.9, 0.56, -hl - 0.02), P(-hw * 0.5, 0.56, -hl - 0.02), P(-hw * 0.5, 0.68, -hl - 0.02), P(-hw * 0.9, 0.68, -hl - 0.02)], '#ff2a2a');
+        drawPoly(ctx, [P(hw * 0.5, 0.56, -hl - 0.02), P(hw * 0.9, 0.56, -hl - 0.02), P(hw * 0.9, 0.68, -hl - 0.02), P(hw * 0.5, 0.68, -hl - 0.02)], '#ff2a2a');
+      } else {
         const ph = Math.max(2, pb[1] - pt[1]), pw = Math.max(2, fx * 2.0 / pb[2]);
-        ctx.fillStyle = c.col;
-        ctx.fillRect(pb[0] - pw * 0.5, pt[1], pw, ph);
+        ctx.fillStyle = c.col; ctx.fillRect(pb[0] - pw * 0.5, pt[1], pw, ph);
       }
     }
+
     if (!isCam) {
-      // Waypoint spline + Ego car
+      // Predicted Trajectory Ribbon
       ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 3;
       ctx.beginPath();
-      const p0 = proj(sim.x + 1.8 * sy, 0.05, sim.z + 1.8 * cyaw);
+      const p0 = proj(sim.x + 1.9 * sy, 0.05, sim.z + 1.9 * cyaw);
       if (p0) ctx.moveTo(p0[0], p0[1]);
       for (const [wx, wz] of sim.wps) {
+        if (wz < 1.8) continue;
         const p = proj(sim.x + wx * cyaw + wz * sy, 0.05, sim.z - wx * sy + wz * cyaw);
         if (p) ctx.lineTo(p[0], p[1]);
       }
       ctx.stroke();
 
-      const cw = W * 0.18, ch = H * 0.14;
-      ctx.fillStyle = '#0284c7';
-      ctx.fillRect(W * 0.5 - cw * 0.5, H * 0.76, cw, ch);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(W * 0.5 - cw * 0.36, H * 0.71, cw * 0.72, ch * 0.45);
+      // 3D Ego Car
+      const P = (lx, ly, lz) => proj(sim.x + lx * cyaw + lz * sy, ly, sim.z - lx * sy + lz * cyaw);
+      const hw = 0.96, hl = 1.92;
+      drawPoly(ctx, [P(-hw * 1.1, 0.01, -hl), P(hw * 1.1, 0.01, -hl), P(hw * 1.1, 0.01, hl), P(-hw * 1.1, 0.01, hl)], 'rgba(2,6,12,0.55)');
+      drawPoly(ctx, [P(-0.72, 1.32, -0.85), P(0.72, 1.32, -0.85), P(0.72, 1.32, 0.65), P(-0.72, 1.32, 0.65)], '#0ea5e9');
+      drawPoly(ctx, [P(-0.22, 1.32, -0.28), P(0.22, 1.32, -0.28), P(0.22, 1.42, -0.28), P(-0.22, 1.42, -0.28)], '#0f172a');
+      drawPoly(ctx, [P(-0.14, 1.35, -0.29), P(0.14, 1.35, -0.29), P(0.14, 1.39, -0.29), P(-0.14, 1.39, -0.29)], '#22d3ee');
+      drawPoly(ctx, [P(-hw * 0.85, 0.78, -1.05), P(hw * 0.85, 0.78, -1.05), P(0.72, 1.32, -0.85), P(-0.72, 1.32, -0.85)], '#0b1322');
+      drawPoly(ctx, [P(-hw, 0.16, -hl), P(hw, 0.16, -hl), P(hw, 0.78, -hl), P(-hw, 0.78, -hl)], '#0284c7');
+      drawPoly(ctx, [P(-hw * 0.84, 0.78, -hl - 0.03), P(hw * 0.84, 0.78, -hl - 0.03), P(hw * 0.84, 0.85, -hl - 0.03), P(-hw * 0.84, 0.85, -hl - 0.03)], '#0f172a');
+      drawPoly(ctx, [P(-hw * 0.92, 0.56, -hl - 0.02), P(-hw * 0.50, 0.56, -hl - 0.02), P(-hw * 0.50, 0.68, -hl - 0.02), P(-hw * 0.92, 0.68, -hl - 0.02)], '#ff2a2a');
+      drawPoly(ctx, [P(hw * 0.50, 0.56, -hl - 0.02), P(hw * 0.92, 0.56, -hl - 0.02), P(hw * 0.92, 0.68, -hl - 0.02), P(hw * 0.50, 0.68, -hl - 0.02)], '#ff2a2a');
     }
   }
 

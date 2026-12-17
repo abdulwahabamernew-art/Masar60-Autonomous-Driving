@@ -215,6 +215,8 @@ def main() -> int:
                     sim_d.step(s_d, th_d, br_d, dt=0.05)
             data.extend(dag_samples)
             print(f"[V7] DAgger round {r_idx}: added {len(dag_samples)} frames (total={len(data)})")
+            for pg in opt.param_groups:
+                pg["lr"] = 3e-4
             train_epochs(6, f"DAgger-R{r_idx}")
             eval_closed_loop(eval_steps, f"Post-DAgger-R{r_idx}")
 
