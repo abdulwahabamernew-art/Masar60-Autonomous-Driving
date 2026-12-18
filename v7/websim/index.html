@@ -4,12 +4,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-  <title>Masar60 V7 — MobileBEV + Right-Lane & Overtaking + ONNX Web</title>
+  <title>Masar60 V7 — MobileBEV Autonomous Cockpit</title>
   <style>
     :root {
-      --bg: #060911;
-      --surface: #0d1320;
+      --bg: #04070e;
+      --surface: rgba(12, 18, 32, 0.86);
+      --surface-solid: #0c1220;
       --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(34, 211, 238, 0.38);
       --cyan: #22d3ee;
       --emerald: #10b981;
       --amber: #f59e0b;
@@ -20,7 +22,10 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-      background: var(--bg);
+      background:
+        radial-gradient(circle at 15% 0%, rgba(34, 211, 238, 0.08), transparent 42%),
+        radial-gradient(circle at 85% 100%, rgba(16, 185, 129, 0.07), transparent 40%),
+        var(--bg);
       color: var(--ink);
       min-height: 100vh;
       display: flex;
@@ -30,103 +35,195 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 18px;
-      background: rgba(13, 19, 32, 0.9);
+      padding: 10px 20px;
+      background: rgba(8, 13, 24, 0.92);
+      backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
       flex-wrap: wrap;
       gap: 10px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
     }
     .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 12px var(--cyan);
+    }
+    .brand strong { font-size: 15px; letter-spacing: 0.2px; }
     .badge {
       font-family: ui-monospace, monospace;
       font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: rgba(34, 211, 238, 0.14);
+      padding: 3px 10px;
+      border-radius: 99px;
+      background: rgba(34, 211, 238, 0.12);
       color: var(--cyan);
-      border: 1px solid rgba(34, 211, 238, 0.35);
+      border: 1px solid var(--border-hi);
     }
     .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     select, button, label.file-btn {
       font-family: inherit;
       font-size: 12px;
-      padding: 6px 10px;
-      border-radius: 8px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 10px;
       border: 1px solid var(--border);
-      background: var(--surface);
+      background: var(--surface-solid);
       color: var(--ink);
       cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, transform 0.1s;
     }
-    button.active {
-      border-color: rgba(16, 185, 129, 0.5);
-      background: rgba(16, 185, 129, 0.15);
+    select:hover, button:hover, label.file-btn:hover {
+      border-color: rgba(148, 163, 184, 0.36);
+      background: #131c31;
+    }
+    button.mode-onnx {
+      border-color: rgba(34, 211, 238, 0.55);
+      background: rgba(34, 211, 238, 0.14);
+      color: #67e8f9;
+    }
+    button.mode-oracle {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.14);
       color: #6ee7b7;
     }
     main {
       display: grid;
-      grid-template-columns: 1fr 340px;
-      gap: 14px;
-      padding: 14px 18px;
+      grid-template-columns: 1fr 350px;
+      gap: 16px;
+      padding: 16px 20px;
       flex: 1;
-      max-width: 1560px;
+      max-width: 1600px;
       width: 100%;
       margin: 0 auto;
     }
-    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    @media (max-width: 1024px) { main { grid-template-columns: 1fr; } }
     .stage {
       position: relative;
-      background: #04070d;
+      background: #03060c;
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 16px;
       overflow: hidden;
-      min-height: 480px;
+      min-height: 520px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
     }
     #mainCanvas { width: 100%; height: 100%; display: block; }
     .hud-top {
       position: absolute;
-      top: 12px;
-      inset-inline: 12px;
+      top: 14px;
+      inset-inline: 14px;
       display: flex;
       justify-content: space-between;
+      align-items: center;
       gap: 8px;
       pointer-events: none;
     }
+    .hud-bottom {
+      position: absolute;
+      bottom: 14px;
+      inset-inline: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      pointer-events: none;
+    }
     .pill {
-      background: rgba(7, 11, 20, 0.85);
+      background: rgba(6, 10, 20, 0.78);
+      backdrop-filter: blur(10px);
       border: 1px solid var(--border);
       border-radius: 99px;
-      padding: 5px 12px;
+      padding: 6px 14px;
       font-size: 12px;
       display: flex;
       align-items: center;
       gap: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
-    .side { display: flex; flex-direction: column; gap: 12px; }
-    .card {
-      background: var(--surface);
+    .cockpit-widget {
+      background: rgba(6, 10, 20, 0.8);
+      backdrop-filter: blur(10px);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 12px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     }
-    .card h2 { font-size: 13px; margin-bottom: 10px; color: var(--cyan); display: flex; justify-content: space-between; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .speed-big {
+      font-family: ui-monospace, monospace;
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--cyan);
+      line-height: 1;
+    }
+    .speed-unit { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .pedals { display: flex; flex-direction: column; gap: 5px; width: 96px; }
+    .bar-row { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); }
+    .bar-track { flex: 1; height: 6px; background: rgba(148, 163, 184, 0.16); border-radius: 99px; overflow: hidden; }
+    .bar-fill-thr { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #34d399); border-radius: 99px; }
+    .bar-fill-brk { height: 100%; width: 0%; background: linear-gradient(90deg, #ef4444, #f87171); border-radius: 99px; }
+    .steer-ring {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 2px solid var(--border-hi);
+      position: relative;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .steer-needle {
+      width: 24px; height: 3px; border-radius: 2px;
+      background: var(--cyan);
+      transition: transform 0.06s linear;
+    }
+    .side { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .card h2 {
+      font-size: 13px;
+      margin-bottom: 10px;
+      color: var(--cyan);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .tile { text-align: center; }
-    .tile canvas { width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #05080f; image-rendering: pixelated; }
-    .tile span { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
-    .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .kpi { background: rgba(6, 9, 17, 0.6); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+    .tile canvas {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #05080f;
+      image-rendering: pixelated;
+    }
+    .tile span { display: block; font-size: 11px; color: var(--muted); margin-top: 5px; }
+    .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kpi {
+      background: rgba(5, 9, 18, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+    }
     .kpi-l { font-size: 11px; color: var(--muted); }
-    .kpi-v { font-family: ui-monospace, monospace; font-size: 15px; font-weight: 700; margin-top: 2px; }
+    .kpi-v { font-family: ui-monospace, monospace; font-size: 16px; font-weight: 700; margin-top: 3px; }
   </style>
 </head>
 
 <body>
   <header>
     <div class="brand">
+      <span class="brand-dot"></span>
       <strong>Masar60 V7 — MobileBEV</strong>
       <span class="badge" id="engineBadge">60Hz Right-Lane + Safety Shield</span>
     </div>
     <div class="controls">
+      <button type="button" id="driverBtn" class="mode-oracle" title="التبديل بين النموذج العصبي ONNX والقيادة المرجعية Oracle">القيادة: Oracle</button>
       <select id="trackSel" title="اختيار الحلبة">
         <option value="test_gauntlet" selected>Test Gauntlet</option>
         <option value="test_s_ridge">Test S-Ridge</option>
@@ -153,6 +250,22 @@
         <div class="pill" id="hudSign">لافتة: --</div>
       </div>
       <canvas id="mainCanvas"></canvas>
+      <div class="hud-bottom">
+        <div class="cockpit-widget">
+          <div>
+            <div class="speed-big" id="hudKmh">0</div>
+            <div class="speed-unit">KM/H</div>
+          </div>
+          <div class="steer-ring" title="زاوية المقود">
+            <div class="steer-needle" id="steerNeedle"></div>
+          </div>
+          <div class="pedals">
+            <div class="bar-row"><span>وقود</span><div class="bar-track"><div class="bar-fill-thr" id="barThr"></div></div></div>
+            <div class="bar-row"><span>كبح</span><div class="bar-track"><div class="bar-fill-brk" id="barBrk"></div></div></div>
+          </div>
+        </div>
+        <div class="pill" id="hudLane">الحارة اليمنى (+2.45m)</div>
+      </div>
     </section>
 
     <aside class="side">
@@ -168,9 +281,9 @@
             <span>خريطة BEV + مسار</span>
           </div>
         </div>
-        <div class="tile" style="margin-top:8px;">
+        <div class="tile" style="margin-top:10px;">
           <canvas id="camCanvas" width="128" height="72"></canvas>
-          <span>مدخل الكاميرا الموحد (128×72 RGB)</span>
+          <span>مدخل الكاميرا الموحد (128×72)</span>
         </div>
       </div>
 
